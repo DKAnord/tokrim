@@ -1042,3 +1042,27 @@ fn cli_pipe_compacts_stdin_html_and_json() {
     assert!(!stdout.contains("__NEXT_DATA__"));
     assert!(stdout.len() < html_fixture.len() / 2);
 }
+
+#[test]
+fn init_code_mode_appends_idempotently_to_existing_rules() {
+    use tokrim::init::{AgentTarget, InitOutcome, apply_code_mode_to_target, apply_to_target};
+
+    let tmp = std::env::temp_dir().join(format!("tokrim-test-cm-{}", fastrand::u64(..)));
+    fs::create_dir_all(&tmp).unwrap();
+
+    // First add base tkr rules, then append Code Mode rules
+    apply_to_target(&tmp, AgentTarget::Claude, false).unwrap();
+    let cm_first = apply_code_mode_to_target(&tmp, AgentTarget::Claude, false).unwrap();
+    assert!(matches!(cm_first, InitOutcome::Appended(_)));
+
+    let content = fs::read_to_string(tmp.join(AgentTarget::Claude.rel_path())).unwrap();
+    assert!(content.contains("tkr gh"));
+    assert!(content.contains("## Code Mode (Max Token Efficiency)"));
+    assert!(content.contains("| tkr pipe"));
+
+    // Second Code Mode run is a no-op
+    let cm_second = apply_code_mode_to_target(&tmp, AgentTarget::Claude, false).unwrap();
+    assert!(matches!(cm_second, InitOutcome::AlreadyPresent(_)));
+
+    let _ = fs::remove_dir_all(&tmp);
+}

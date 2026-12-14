@@ -13,6 +13,14 @@ const RULE_BLOCK: &str = "\
 
 const HEADER: &str = "## Token-Saving CLI & Web Rules\n";
 
+const CODE_MODE_HEADER: &str = "\n## Code Mode (Max Token Efficiency)\n";
+
+const CODE_MODE_BLOCK: &str = "\
+- **Scripted Batching Over Multi-Turn Loops:** When inspecting, transforming, or aggregating data across multiple files, endpoints, or PRs, write a single short script (piped through `| tkr pipe` if large) that filters and prints only the distilled summary—avoid sequential round-trip tool calls.\n\
+- **Targeted Reads Only:** Search for symbols first (e.g. `rg -n`), then read only the needed line range instead of dumping entire large files.\n\
+- **Batch Independent Calls:** Issue independent file reads and shell commands in parallel in a single turn.\n\
+- **Targeted Tests:** Run single test files or filtered test flags (`cargo test <name>`, `go test -run <name>`) so passing test logs don't flood context.\n";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentTarget {
     Agy,
@@ -84,6 +92,7 @@ pub fn run_init(args: &[String]) -> i32 {
     let mut dry_run = false;
     let mut auto_yes = false;
     let mut install_hook = false;
+    let mut include_code_mode = false;
     let mut project_only = false;
     let mut explicit: Vec<AgentTarget> = Vec::new();
     let mut select_all = false;
@@ -93,6 +102,7 @@ pub fn run_init(args: &[String]) -> i32 {
             "--dry-run" => dry_run = true,
             "--yes" | "-y" => auto_yes = true,
             "--hook" => install_hook = true,
+            "--code-mode" => include_code_mode = true,
             "--project" | "--local" => project_only = true,
             "--all" => select_all = true,
             "--agy" | "--antigravity" | "--gemini" => explicit.push(AgentTarget::Agy),
@@ -119,7 +129,7 @@ pub fn run_init(args: &[String]) -> i32 {
             return 1;
         };
         let agents_md = cwd.join("AGENTS.md");
-        return run_project_init(&agents_md, dry_run, auto_yes);
+        return run_project_init(&agents_md, dry_run, auto_yes, include_code_mode);
     }
 
     let Some(home) = home_dir() else {
@@ -210,6 +220,34 @@ pub fn run_init(args: &[String]) -> i32 {
                             return 1;
                         }
                     }
+                }
+            }
+        }
+    }
+
+    if include_code_mode {
+        for &target in &targets {
+            match apply_code_mode_to_target(&home, target, dry_run) {
+                Ok(InitOutcome::Created(p)) | Ok(InitOutcome::Appended(p)) => {
+                    println!("[codemode] configured {} ({})", target.name(), p.display())
+                }
+                Ok(InitOutcome::AlreadyPresent(p)) => {
+                    println!(
+                        "[ok]       {} Code Mode already present ({})",
+                        target.name(),
+                        p.display()
+                    )
+                }
+                Ok(InitOutcome::WouldModify(p)) => {
+                    println!(
+                        "[dry-run]  would add Code Mode to {} ({})",
+                        target.name(),
+                        p.display()
+                    )
+                }
+                Err(e) => {
+                    eprintln!("tkr init: failed Code Mode for {}: {}", target.name(), e);
+                    return 1;
                 }
             }
         }
@@ -422,12 +460,41 @@ pub fn apply_to_target(home: &Path, target: AgentTarget, dry_run: bool) -> io::R
     apply_to_file(&path, target == AgentTarget::Cursor, dry_run)
 }
 
+/// Idempotently creates or appends agent-agnostic `Code Mode` rules for `target` under `home`.
+pub fn apply_code_mode_to_target(
+    home: &Path,
+    target: AgentTarget,
+    dry_run: bool,
+) -> io::Result<InitOutcome> {
+    let path = home.join(target.rel_path());
+    apply_section_to_file(
+        &path,
+        CODE_MODE_HEADER,
+        CODE_MODE_BLOCK,
+        "Code Mode",
+        target == AgentTarget::Cursor,
+        dry_run,
+    )
+}
+
 /// Idempotently creates or appends `tkr` rules to any Markdown file (e.g. `./AGENTS.md`).
 /// Never overwrites existing content.
 pub fn apply_to_file(path: &Path, is_cursor_mdc: bool, dry_run: bool) -> io::Result<InitOutcome> {
+    apply_section_to_file(path, HEADER, RULE_BLOCK, "tkr gh", is_cursor_mdc, dry_run)
+}
+
+/// Shared idempotent Markdown section appender used by both `tkr` rules and `--code-mode`.
+pub fn apply_section_to_file(
+    path: &Path,
+    header: &str,
+    block: &str,
+    marker: &str,
+    is_cursor_mdc: bool,
+    dry_run: bool,
+) -> io::Result<InitOutcome> {
     if path.exists() {
         let content = fs::read_to_string(path)?;
-        if content.contains("tkr gh") {
+        if content.contains(marker) {
             return Ok(InitOutcome::AlreadyPresent(path.to_path_buf()));
         }
         if dry_run {
@@ -437,7 +504,8 @@ pub fn apply_to_file(path: &Path, is_cursor_mdc: bool, dry_run: bool) -> io::Res
         if !content.is_empty() && !content.ends_with('\n') {
             file.write_all(b"\n")?;
         }
-        file.write_all(RULE_BLOCK.as_bytes())?;
+        file.write_all(header.as_bytes())?;
+        file.write_all(block.as_bytes())?;
         return Ok(InitOutcome::Appended(path.to_path_buf()));
     }
 
@@ -456,19 +524,26 @@ pub fn apply_to_file(path: &Path, is_cursor_mdc: bool, dry_run: bool) -> io::Res
             b"---\ndescription: Use tkr to compact gh and curl output\nalwaysApply: true\n---\n\n",
         )?;
     }
-    file.write_all(HEADER.as_bytes())?;
-    file.write_all(RULE_BLOCK.as_bytes())?;
+    file.write_all(header.trim_start_matches('\n').as_bytes())?;
+    file.write_all(block.as_bytes())?;
     Ok(InitOutcome::Created(path.to_path_buf()))
 }
 
-fn run_project_init(agents_md: &Path, dry_run: bool, auto_yes: bool) -> i32 {
+fn run_project_init(
+    agents_md: &Path,
+    dry_run: bool,
+    auto_yes: bool,
+    include_code_mode: bool,
+) -> i32 {
     match apply_to_file(agents_md, false, true) {
         Ok(InitOutcome::AlreadyPresent(p)) => {
             println!(
                 "[ok]      project AGENTS.md already configured ({})",
                 p.display()
             );
-            return 0;
+            if !include_code_mode {
+                return 0;
+            }
         }
         Ok(InitOutcome::WouldModify(p)) => {
             if dry_run {
@@ -498,16 +573,38 @@ fn run_project_init(agents_md: &Path, dry_run: bool, auto_yes: bool) -> i32 {
     match apply_to_file(agents_md, false, false) {
         Ok(InitOutcome::Created(p)) => println!("[created] project AGENTS.md ({})", p.display()),
         Ok(InitOutcome::Appended(p)) => println!("[updated] project AGENTS.md ({})", p.display()),
-        Ok(InitOutcome::AlreadyPresent(p)) => {
-            println!(
-                "[ok]      project AGENTS.md already configured ({})",
-                p.display()
-            )
-        }
+        Ok(InitOutcome::AlreadyPresent(_)) => {}
         Ok(InitOutcome::WouldModify(_)) => {}
         Err(e) => {
             eprintln!("tkr init: failed for {}: {}", agents_md.display(), e);
             return 1;
+        }
+    }
+
+    if include_code_mode {
+        match apply_section_to_file(
+            agents_md,
+            CODE_MODE_HEADER,
+            CODE_MODE_BLOCK,
+            "Code Mode",
+            false,
+            dry_run,
+        ) {
+            Ok(InitOutcome::Created(p)) | Ok(InitOutcome::Appended(p)) => {
+                println!("[codemode] added Code Mode to {}", p.display())
+            }
+            Ok(InitOutcome::AlreadyPresent(p)) => {
+                println!("[ok]       Code Mode already present ({})", p.display())
+            }
+            Ok(InitOutcome::WouldModify(_)) => {}
+            Err(e) => {
+                eprintln!(
+                    "tkr init: failed Code Mode for {}: {}",
+                    agents_md.display(),
+                    e
+                );
+                return 1;
+            }
         }
     }
     0
@@ -593,6 +690,7 @@ fn print_help() {
            --windsurf   Windsurf (~/.codeium/windsurf/memories/global_rules.md)\n  \
            --project    Append tkr rules to ./AGENTS.md (for Groq CLI, Aider, etc.)\n  \
            --hook       Also install PreToolUse hook (Antigravity & Claude Code)\n  \
+           --code-mode  Also add agent-agnostic Code Mode efficiency rules\n  \
            --yes, -y    Skip confirmation prompt\n  \
            --dry-run    Preview changes without writing files"
     );
