@@ -5,7 +5,7 @@
 
 ---
 
-## 1. Raw vs `rtk 1.3.0` vs `tkr 0.4.0` (Issue #1)
+## 1. Raw vs `rtk 1.3.0` vs `tkr 0.4.0`
 
 Script: [`scripts/bench_vs_rtk.sh`](./scripts/bench_vs_rtk.sh)
 
