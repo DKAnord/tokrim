@@ -1,3 +1,10 @@
+//! Single-pass HTML-to-Markdown compactor for `curl`, `wget`, and `tkr pipe --html`.
+//!
+//! First isolates `<main>`, `<article>`, or `<body>` when present, then walks the HTML
+//! using `memchr` to jump between `<` and `>` boundaries safely on UTF-8 text. Drops
+//! `<script>`, `<style>`, `<nav>`, `<footer>`, `<aside>`, `<svg>`, and `<iframe>` subtrees
+//! while turning headings, lists, links, and `<pre><code>` blocks into Markdown.
+
 use std::borrow::Cow;
 
 use memchr::memchr;
@@ -87,6 +94,7 @@ fn extract_tag_inner<'a>(html: &'a str, lower: &str, tag: &str) -> Option<&'a st
     Some(&html[after_open..end_idx])
 }
 
+/// Mutable state tracked while scanning HTML tags into Markdown.
 struct HtmlScanState {
     out: String,
     skip_until_tag: Option<&'static str>,
@@ -304,6 +312,7 @@ fn html_to_markdown(html: &str) -> String {
     collapse_blank_lines(&state.out)
 }
 
+/// Finds the closing `</tag>` position inside raw-text elements like `<script>` or `<style>`.
 fn find_closing_tag_ci(haystack: &str, tag: &str) -> Option<usize> {
     let lower = haystack.to_ascii_lowercase();
     let pat = format!("</{}", tag);
@@ -322,6 +331,7 @@ fn find_closing_tag_ci(haystack: &str, tag: &str) -> Option<usize> {
     None
 }
 
+/// Extracts the `href` attribute value from an `<a ...>` opening tag.
 fn extract_href(tag_raw: &str) -> Option<String> {
     let lower = tag_raw.to_ascii_lowercase();
     let mut from = 0;
@@ -361,6 +371,7 @@ fn decode_entities(s: &str) -> Cow<'_, str> {
     )
 }
 
+/// Appends `text` to `out` while collapsing consecutive whitespace into single spaces.
 fn push_collapsed_text(out: &mut String, text: &str) {
     let mut prev_space = out.ends_with(' ') || out.ends_with('\n') || out.is_empty();
     for ch in text.chars() {
@@ -376,12 +387,14 @@ fn push_collapsed_text(out: &mut String, text: &str) {
     }
 }
 
+/// Appends `\n` when `out` is populated and ends with another character.
 fn ensure_newline(out: &mut String) {
     if !out.is_empty() && !out.ends_with('\n') {
         out.push('\n');
     }
 }
 
+/// Collapses runs of blank lines into at most one blank line and trims line endings.
 fn collapse_blank_lines(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut blank_run = 0usize;

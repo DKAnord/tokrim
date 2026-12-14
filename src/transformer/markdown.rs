@@ -1,3 +1,9 @@
+//! Compacts GitHub PR, issue, and comment Markdown while keeping code blocks intact.
+//!
+//! Tracks fenced code blocks (` ``` ` and `~~~`), multi-line HTML comments (`<!-- ... -->`),
+//! and `<svg>` blocks across lines. Outside those blocks, it removes inline bot icons,
+//! base64 images, and badge tables, and unfolds `<details><summary>` sections into `###` headings.
+
 use std::borrow::Cow;
 
 use crate::transformer::{TransformContext, TransformResult, Transformer};
@@ -114,6 +120,7 @@ pub fn compact_with_options(input: &str, strip_bot_footers: bool) -> String {
     collapse_blank_lines(&out)
 }
 
+/// Removes inline HTML comments, `<svg>`, `<picture>`, layout tags, and bot noise images from one line.
 fn strip_inline_bloat(line: &str) -> Cow<'_, str> {
     if !line.contains('<') && !line.contains("![") {
         return Cow::Borrowed(line);
@@ -129,6 +136,7 @@ fn strip_inline_bloat(line: &str) -> Cow<'_, str> {
     Cow::Owned(strip_markdown_noise_images(&s))
 }
 
+/// Case-insensitively removes every span from `start_pat` through `end_pat` (both lowercase).
 fn strip_delimited_ci(input: &str, start_pat: &str, end_pat: &str) -> String {
     let lower = input.to_ascii_lowercase();
     let mut res = String::with_capacity(input.len());
@@ -147,6 +155,7 @@ fn strip_delimited_ci(input: &str, start_pat: &str, end_pat: &str) -> String {
     res
 }
 
+/// Case-sensitively removes every span from `start_pat` through `end_pat`.
 fn strip_delimited(input: &str, start_pat: &str, end_pat: &str) -> String {
     let mut res = String::with_capacity(input.len());
     let mut rest = input;
@@ -191,6 +200,7 @@ fn strip_markdown_noise_images(input: &str) -> String {
     res
 }
 
+/// Returns true when a line only contains HTML table/layout scaffolding or shield badges.
 fn is_noise_html_line(trimmed: &str) -> bool {
     if trimmed.is_empty() {
         return false;
@@ -228,6 +238,7 @@ fn is_noise_html_line(trimmed: &str) -> bool {
     false
 }
 
+/// Converts `<details>`/`</details>` lines to empty lines and `<summary>...</summary>` to `### ...`.
 fn unfold_details_line(trimmed: &str) -> Option<String> {
     let unquoted = trimmed.trim_start_matches('>').trim();
     let lower = unquoted.to_ascii_lowercase();
@@ -245,6 +256,7 @@ fn unfold_details_line(trimmed: &str) -> Option<String> {
     None
 }
 
+/// Matches repetitive bot promotional footer lines (enabled via `TOKRIM_STRIP_BOT_FOOTERS=1`).
 fn is_bot_promo_footer(trimmed: &str) -> bool {
     let lower = trimmed.to_ascii_lowercase();
     lower.contains("thanks for using [coderabbit]")
@@ -252,6 +264,7 @@ fn is_bot_promo_footer(trimmed: &str) -> bool {
         || lower.contains("see analysis details on sonarqube cloud")
 }
 
+/// Removes inline `<tag>` markers from text (used to clean `<summary>` titles).
 fn strip_inline_html_tags(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut in_tag = false;
@@ -266,6 +279,7 @@ fn strip_inline_html_tags(s: &str) -> String {
     out
 }
 
+/// Collapses runs of multiple blank lines into a single blank line and trims trailing spaces.
 fn collapse_blank_lines(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut blank_run = 0usize;

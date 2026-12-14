@@ -1,3 +1,9 @@
+//! Compacts CI logs from `gh run view --log` and `tkr pipe --log`.
+//!
+//! Processes logs line by line: resolves `\r` progress-bar overwrites, strips ANSI escape
+//! codes and RFC3339 timestamps, groups `<job>\t<step>\t` prefixes into `=== job / step ===`
+//! headers, and collapses consecutive duplicate lines into `(xN)` counts.
+
 use crate::transformer::{TransformContext, TransformResult, Transformer};
 
 /// Compacts CI logs (e.g., `gh run view --log` / `--log-failed`) by removing
@@ -71,6 +77,7 @@ impl Transformer for LogsTransformer {
     }
 }
 
+/// Splits a `gh run view --log` line into `((job, step), rest)` on its first two tabs.
 fn split_gh_log_prefix(line: &str) -> (Option<(&str, &str)>, &str) {
     if let Some((job, after_job)) = line.split_once('\t')
         && let Some((step, rest)) = after_job.split_once('\t')
@@ -80,6 +87,7 @@ fn split_gh_log_prefix(line: &str) -> (Option<(&str, &str)>, &str) {
     (None, line)
 }
 
+/// Writes a buffered line and appends `(xN)` when consecutive duplicates were collapsed.
 fn flush_line(out: &mut String, line: &str, repeat_count: usize) {
     out.push_str(line);
     if repeat_count > 0 {

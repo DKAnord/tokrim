@@ -1,3 +1,10 @@
+//! AI agent configuration and diagnostics (`tkr init` and `tkr doctor`).
+//!
+//! `tkr init` writes idempotent `tkr` rules (and optional `PreToolUse` hooks or Code Mode rules)
+//! into supported global agent files (`~/.gemini/GEMINI.md`, `~/.claude/CLAUDE.md`, etc.) or
+//! project-level `./AGENTS.md`. `tkr doctor` checks `$PATH` for `gh`/`curl`/`wget` and reports
+//! which agent configs and hooks are active.
+
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -21,6 +28,7 @@ const CODE_MODE_BLOCK: &str = "\
 - **Batch Independent Calls:** Issue independent file reads and shell commands in parallel in a single turn.\n\
 - **Targeted Tests:** Run single test files or filtered test flags (`cargo test <name>`, `go test -run <name>`) so passing test logs don't flood context.\n";
 
+/// Global AI coding agent configuration target supported by `tkr init`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentTarget {
     Agy,
@@ -79,6 +87,7 @@ impl AgentTarget {
     }
 }
 
+/// Result of applying `tkr` rules or hooks to a config file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InitOutcome {
     Created(PathBuf),

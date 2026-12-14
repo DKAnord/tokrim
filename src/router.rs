@@ -1,5 +1,12 @@
+//! Command allowlist and content-based pipeline routing for `tkr`.
+//!
+//! `tkr` uses an allowlist rather than a denylist: only known-noisy `gh` subcommands
+//! and `curl`/`wget` HTML or JSON outputs enter a compaction pipeline. All other
+//! commands pass straight through to the upstream binary.
+
 use std::path::Path;
 
+/// Upstream CLI tool recognized by `tkr`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetTool {
     Gh,
@@ -9,6 +16,7 @@ pub enum TargetTool {
 }
 
 impl TargetTool {
+    /// Returns the canonical lowercase binary name for this tool.
     pub fn as_str(&self) -> &'static str {
         match self {
             TargetTool::Gh => "gh",
@@ -28,12 +36,16 @@ impl TargetTool {
     }
 }
 
+/// Selects JSON cleanup rules based on the upstream source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JsonProfile {
+    /// Strips GitHub REST/GraphQL boilerplate (`*_url`, `node_id`, etc.) and cleans `"body"` Markdown.
     GitHub,
+    /// Prunes empty values and collapses repeated spaces in strings.
     Generic,
 }
 
+/// Compaction pipeline chosen for a command or `tkr pipe` input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pipeline {
     Markdown,
@@ -149,6 +161,8 @@ pub fn should_bypass(tool: TargetTool, args: &[String]) -> bool {
     }
 }
 
+/// Extracts the first two positional subcommands from `gh` arguments (e.g. `("pr", "view")`),
+/// skipping flags and known flag-value pairs like `-R owner/repo`.
 fn gh_positional_subcommands(args: &[String]) -> (&str, &str) {
     let mut first = "";
     let mut second = "";
@@ -177,6 +191,7 @@ fn gh_positional_subcommands(args: &[String]) -> (&str, &str) {
     (first, second)
 }
 
+/// Returns true when the `gh` subcommand is on `tkr`'s compaction allowlist.
 fn is_gh_allowlisted(args: &[String]) -> bool {
     let (cmd, sub) = gh_positional_subcommands(args);
     matches!(
@@ -298,6 +313,7 @@ pub fn sniff_pipe_pipeline(args: &[String], payload: &[u8]) -> Pipeline {
     Pipeline::Passthrough
 }
 
+/// Checks the first five lines for an RFC3339 timestamp prefix (`YYYY-MM-DDTHH:MM:SS...`).
 fn has_rfc3339_timestamp(sample: &str) -> bool {
     sample.lines().take(5).any(|line| {
         let b = line.as_bytes();
@@ -311,6 +327,7 @@ fn has_rfc3339_timestamp(sample: &str) -> bool {
     })
 }
 
+/// Strips leading `HTTP/...` response headers (`curl -i`) so content sniffing inspects the body.
 fn strip_http_headers_if_present(payload: &[u8]) -> &[u8] {
     if payload.starts_with(b"HTTP/")
         && let Some(pos) = payload.windows(4).position(|w| w == b"\r\n\r\n")
@@ -320,6 +337,7 @@ fn strip_http_headers_if_present(payload: &[u8]) -> &[u8] {
     payload
 }
 
+/// Returns a slice with leading ASCII whitespace skipped.
 fn trim_ascii_start(bytes: &[u8]) -> &[u8] {
     let idx = bytes
         .iter()
@@ -328,6 +346,7 @@ fn trim_ascii_start(bytes: &[u8]) -> &[u8] {
     &bytes[idx..]
 }
 
+/// Checks the first 1 KB (case-insensitively) for common root or block HTML tags.
 fn looks_like_html(bytes: &[u8]) -> bool {
     let sample_len = bytes.len().min(1024);
     let sample = String::from_utf8_lossy(&bytes[..sample_len]).to_ascii_lowercase();

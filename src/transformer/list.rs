@@ -1,7 +1,12 @@
+//! Compacts tabular `gh pr list`, `gh issue list`, and `gh run list` output.
+//!
+//! `gh` separates columns with tabs and padding when piped. This module trims each
+//! cell and joins columns with ` | ` while keeping every column and row intact.
+
 use crate::transformer::{TransformContext, TransformResult, Transformer};
 
 /// Compacts tabular `gh pr list`, `gh issue list`, and `gh run list` output
-/// by collapsing tab/whitespace padding into clean ` | `-separated rows.
+/// by collapsing tab/whitespace padding into ` | `-separated rows.
 pub struct ListTransformer;
 
 impl Transformer for ListTransformer {
