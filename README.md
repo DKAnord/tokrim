@@ -5,17 +5,17 @@
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-blue)](#install)
 [![Rust](https://img.shields.io/badge/rust-edition%202024-orange)](https://www.rust-lang.org/)
 
-**`tkr` trims noisy `gh` and `curl` output before it enters your AI agent's context window.**
+**`tkr` strips noise from `gh`, `curl`, and `wget` output before your AI agent reads it.**
 
-When an AI coding agent runs `gh pr view`, `gh run view --log`, `gh api`, or `curl`, most of what comes back isn't useful to the task. It's inline base64 images, HTML badge tables, bot telemetry comments, repetitive CI timestamps, empty JSON fields, and website navbars.
+When an agent runs `gh pr view`, `gh run view --log`, `gh api`, or `curl`, most of the output is noise: base64 images, HTML badge tables, bot footers, CI timestamps, null JSON fields, and page navbars.
 
-`tkr` sits in front of `gh` and `curl` as a small Rust binary. It strips that noise locally using simple, predictable rules—no LLM calls, no background daemon—while keeping code blocks, error traces, review comments, and exit codes intact.
+`tkr` is a small Rust binary that sits in front of `gh`, `curl`, and `wget`. It cleans output locally using fixed format rules while keeping code blocks, error lines, review comments, and exit codes intact.
 
 ---
 
 ## Real-World Results
 
-Measured on live GitHub repositories and HTTPS pages (see [REPORT.md](./REPORT.md) for the full 15-target dataset):
+Measured on live GitHub repos and web pages (see [REPORT.md](./REPORT.md) for the full dataset and [Raw vs `rtk 1.3.0` vs `tkr 0.4.0`](./REPORT.md#1-raw-vs-rtk-130-vs-tkr-040-issue-1)):
 
 | Command                                                              |          Raw |      `tkr` |   Saved |
 | :------------------------------------------------------------------- | -----------: | ---------: | ------: |
@@ -100,18 +100,18 @@ For tools that use project-level instructions (such as **Groq CLI**, **Aider**, 
 
 ## How It Works
 
-1. **Allowlist Routing**: `tkr` only touches known-noisy commands (`gh pr/issue/run/api` and `curl` HTML/JSON). Everything else (`gh auth`, `gh pr checkout`, `--jq`, `curl -o`, `> file` redirects, and binary files) passes straight through unchanged.
-2. **Format-Specific Cleaners**:
-   - **Markdown (`gh pr/issue`)**: Leaves fenced code blocks (` ``` ` / `~~~`) untouched. Strips HTML comments, `<svg>`, `<picture>`, base64 image URIs, and badge tables, while unfolding `<details><summary>` blocks so hidden review findings stay visible.
-   - **CI Logs (`gh run view --log*`)**: Strips ANSI color codes, RFC3339 timestamps, and `##[group]` markers, groups repeated `<job>\t<step>\t` prefixes into a single header per step, and collapses consecutive duplicate lines.
-   - **JSON (`gh api`, `--json`, search APIs)**: Removes `null`, empty strings/arrays/objects, and noisy GitHub hypermedia `*_url` fields (while keeping `html_url`, `diff_url`, `patch_url`, `clone_url`, `ssh_url`, and `git_url`). Also cleans `"body"` Markdown inside GitHub JSON.
-   - **HTML (`curl`)**: Targets `<main>` or `<article>` when present, drops `<script>`, `<style>`, `<nav>`, `<footer>`, `<aside>`, and `<svg>`, and converts headings, lists, links, and `<pre><code>` blocks into readable Markdown.
-3. **Temporary Raw Log Recovery**: Whenever `tkr` trims a sizable payload (`>= 4 KB` raw and `>= 1 KB` saved) or caps an oversized output (`> 32 KB` default), it saves the full untouched output to a private temporary file (`0600` permissions) and prints a one-line pointer:
+1. **Allowlist routing**: `tkr` only cleans known-noisy commands (`gh pr/issue/run/api` and `curl`/`wget` HTML or JSON). Commands like `gh auth`, `gh pr checkout`, `--jq`, `curl -o`, `> file` redirects, and binary files pass straight through.
+2. **Format cleaners**:
+   - **Markdown (`gh pr/issue`)**: Keeps fenced code blocks (` ``` ` / `~~~`) as-is. Strips HTML comments, `<svg>`, `<picture>`, base64 image URIs, and badge tables, and opens `<details><summary>` blocks so hidden review comments stay visible.
+   - **CI logs (`gh run view --log*`)**: Strips ANSI colors, RFC3339 timestamps, and `##[group]` markers, groups repeated `<job>\t<step>\t` prefixes under one header per step, and collapses back-to-back duplicate lines.
+   - **JSON (`gh api`, `--json`, search APIs)**: Drops `null`, empty strings/arrays/objects, and noisy GitHub `*_url` fields (keeping `html_url`, `diff_url`, `patch_url`, `clone_url`, `ssh_url`, and `git_url`), and cleans `"body"` Markdown inside GitHub JSON.
+   - **HTML (`curl`, `wget`)**: Pulls `<main>` or `<article>` when present, drops `<script>`, `<style>`, `<nav>`, `<footer>`, `<aside>`, and `<svg>`, and turns headings, lists, links, and `<pre><code>` blocks into Markdown.
+3. **Raw file backup**: When `tkr` trims >= 1 KB from a >= 4 KB payload or caps output over 32 KB, it saves the untouched raw output to a private file (`0600`) and prints its path:
    ```text
    [tkr: compacted 228.0KB -> 32.1KB (85% saved) | raw: /run/user/1000/tokrim/gh-1796908325-a1b2c3d4.raw]
    ```
-   For oversized CI logs, `tkr` scans for `error`, `FAIL`, and `panic` lines so middle-of-log failures stay visible even when capped. Old `.raw` files are automatically cleaned up after 24 hours.
-4. **Transparent Streams**: `stdin` and `stderr` are inherited directly, exit codes and signals are preserved, and `tkr gh api ...` always emits valid JSON on `stdout` (printing any spill pointer to `stderr`).
+   For long CI logs, `tkr` keeps `error`, `FAIL`, and `panic` lines from the middle of the log even when capped. `.raw` files older than 24 hours are deleted automatically.
+4. **Streams and exit codes**: `stdin` and `stderr` pass straight through, exit codes and signals are preserved, and `tkr gh api ...` always prints valid JSON to `stdout` (any spill path goes to `stderr`).
 
 ---
 
@@ -128,8 +128,8 @@ For tools that use project-level instructions (such as **Groq CLI**, **Aider**, 
 
 ## Known Limits
 
-- **JavaScript SPAs**: `curl` only fetches initial server HTML. Sites that render only via client-side JS (`<div id="root"></div>`) won't have content without a browser or API endpoint.
-- **Bot CAPTCHAs**: If a site returns an anti-bot challenge (e.g., DuckDuckGo HTML), `tkr` surfaces the challenge notice cleanly; use a JSON search API instead.
-- **Prose-Heavy Issues**: Natural-language bug reports aren't summarized (0% cut) so important context isn't accidentally deleted.
+- **JavaScript SPAs**: `curl` only fetches the initial HTML. Pages that render only in client-side JS (`<div id="root"></div>`) come back empty without a browser or API endpoint.
+- **Bot CAPTCHAs**: If a site returns a bot challenge (like DuckDuckGo HTML), `tkr` prints the challenge notice as-is; use a JSON search API instead.
+- **Plain-text issues**: Bug reports written in plain prose come back with ~0% cut so details stay intact.
 
 ---
