@@ -15,7 +15,7 @@ When an AI coding agent runs `gh pr view`, `gh run view --log`, `gh api`, or `cu
 
 ## Real-World Results
 
-Measured on live GitHub repositories and HTTPS pages (see [REPORT.md](./REPORT.md) for the full 15-target dataset):
+Measured on live GitHub repositories and HTTPS pages (see [REPORT.md](./REPORT.md) for the full 15-target dataset and [Raw vs `rtk 1.3.0` vs `tkr 0.4.0`](./REPORT.md#4-head-to-head-comparison-raw-vs-rtk-130-vs-tkr-040-issue-1) comparison):
 
 | Command                                                              |          Raw |      `tkr` |   Saved |
 | :------------------------------------------------------------------- | -----------: | ---------: | ------: |
