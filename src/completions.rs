@@ -1,3 +1,8 @@
+//! Static shell completion scripts for `tkr completions <shell>`.
+//!
+//! Keeping completions as static string constants avoids runtime parsing overhead
+//! and keeps the binary small.
+
 const BASH_COMPLETION: &str = r#"_tkr_completions() {
     local cur="${COMP_WORDS[COMP_CWORD]}"
     if [[ ${COMP_CWORD} -eq 1 ]]; then

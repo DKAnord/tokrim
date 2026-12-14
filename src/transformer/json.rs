@@ -1,3 +1,9 @@
+//! Structural JSON compactor for `gh api`, `gh --json`, and HTTP JSON APIs.
+//!
+//! Parses JSON into `serde_json::Value`, strips empty fields (`null`, `""`, `[]`, `{}`),
+//! removes GitHub hypermedia URLs when using [`JsonProfile::GitHub`], and serializes back
+//! to valid compact JSON.
+
 use serde_json::Value;
 
 use crate::router::JsonProfile;
@@ -40,6 +46,7 @@ impl Transformer for JsonTransformer {
     }
 }
 
+/// Recursively cleans a JSON value in place according to `profile`.
 fn compact_value(val: &mut Value, profile: JsonProfile) {
     match val {
         Value::Object(map) => {
@@ -75,6 +82,7 @@ fn compact_value(val: &mut Value, profile: JsonProfile) {
     }
 }
 
+/// Returns true for `null`, empty arrays, empty objects, and whitespace-only strings.
 fn is_empty_value(v: &Value) -> bool {
     match v {
         Value::Null => true,
@@ -85,6 +93,7 @@ fn is_empty_value(v: &Value) -> bool {
     }
 }
 
+/// Returns true for GitHub API metadata keys (`node_id`, `avatar_url`, and secondary `*_url` fields).
 fn is_github_noise_key(key: &str) -> bool {
     if matches!(key, "node_id" | "gravatar_id" | "avatar_url") {
         return true;

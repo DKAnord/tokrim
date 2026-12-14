@@ -1,11 +1,20 @@
+//! Persistent byte and token savings tracker (`tkr stats`).
+//!
+//! Each compacted run appends a single `raw_bytes\tcompacted_bytes` line to `stats.tsv`
+//! so concurrent runs stay safe and reads only need to sum lines.
+
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+/// Aggregated savings across all recorded `tkr` runs.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct StatsSummary {
+    /// Total number of recorded runs.
     pub runs: u64,
+    /// Sum of raw upstream bytes before compaction.
     pub raw_bytes: u64,
+    /// Sum of output bytes after compaction and optional capping.
     pub compacted_bytes: u64,
 }
 

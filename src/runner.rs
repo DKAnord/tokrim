@@ -1,3 +1,9 @@
+//! Subprocess discovery and `stdout` capture for upstream `gh`, `curl`, and `wget` binaries.
+//!
+//! `stdin` and `stderr` are inherited directly so interactive prompts and error messages
+//! stream immediately. `stdout` is buffered in memory up to `MAX_CAPTURE_BYTES` (32 MB);
+//! larger streams flush the buffered prefix and switch to direct streaming passthrough.
+
 use std::io::{self, Read, Write};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -12,8 +18,11 @@ use std::{env, fs};
 /// so huge accidental binary downloads never cause OOM.
 const MAX_CAPTURE_BYTES: usize = 32 * 1024 * 1024;
 
+/// Result of running an upstream binary with `stdout` capture.
 pub struct ExecutionOutput {
+    /// Captured `stdout` bytes (empty when `streamed_passthrough` is true).
     pub stdout: Vec<u8>,
+    /// Exit status of the child process.
     pub status: ExitStatus,
     /// True if `stdout` exceeded `MAX_CAPTURE_BYTES` and was streamed directly.
     pub streamed_passthrough: bool,
@@ -58,6 +67,7 @@ pub fn find_upstream_binary(target_name: &str) -> Option<PathBuf> {
     None
 }
 
+/// Checks whether `dir/target_name` (or `.exe` on Windows) exists as a regular file.
 fn resolve_candidate(dir: &std::path::Path, target_name: &str) -> Option<PathBuf> {
     let direct = dir.join(target_name);
     if direct.is_file() {
@@ -130,6 +140,7 @@ pub fn execute_and_capture(binary_path: &PathBuf, args: &[String]) -> io::Result
     })
 }
 
+/// Flushes `buffered` and `chunk` to `out`, then copies the rest of `pipe` directly.
 fn write_streaming_fallback(
     out: &mut impl Write,
     buffered: &[u8],

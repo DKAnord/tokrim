@@ -1,7 +1,13 @@
+//! Compacts `gh pr diff` output by replacing lockfile hunks with one-line summaries.
+//!
+//! Source code diffs pass through unchanged. Each `diff --git` section is buffered
+//! until the next `diff --git` header so we can count its lines and decide whether to
+//! keep the hunk or replace it.
+
 use crate::transformer::{TransformContext, TransformResult, Transformer};
 
-/// Compacts `gh pr diff` output by omitting lockfile and generated-bundle hunks
-/// while keeping all real source-code diffs untouched.
+/// Compacts `gh pr diff` output by omitting lockfile hunks while keeping
+/// all source-code diffs intact.
 pub struct DiffTransformer;
 
 impl Transformer for DiffTransformer {
@@ -35,6 +41,7 @@ impl Transformer for DiffTransformer {
     }
 }
 
+/// Emits either a one-line summary (for lockfiles) or the full `diff --git` chunk.
 fn flush_chunk(out: &mut String, chunk: &str, path: Option<&str>) {
     if chunk.is_empty() {
         return;
@@ -52,12 +59,14 @@ fn flush_chunk(out: &mut String, chunk: &str, path: Option<&str>) {
     out.push_str(chunk);
 }
 
+/// Parses the destination file path from the remainder of a `diff --git` header line.
 fn extract_diff_path(rest: &str) -> Option<String> {
     // Format: `a/path/to/file b/path/to/file`
     let b_part = rest.split_whitespace().nth(1)?;
     Some(b_part.strip_prefix("b/").unwrap_or(b_part).to_string())
 }
 
+/// Returns true when the filename matches a known dependency lockfile.
 fn is_lockfile_or_noise_path(path: &str) -> bool {
     let filename = path.rsplit('/').next().unwrap_or(path);
     matches!(

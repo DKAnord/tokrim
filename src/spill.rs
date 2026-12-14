@@ -1,3 +1,12 @@
+//! Raw output persistence and error-focused size capping (`Tier-1` and `Tier-2`).
+//!
+//! - **Tier-1**: When `raw >= 4 KB` and compaction saved `>= 1 KB`, `tkr` saves `raw`
+//!   to a private `0600` `.raw` file so the agent can inspect trimmed details with `grep`/`head`.
+//! - **Tier-2**: When `compacted > max_output_bytes` (32 KB default), `tkr` also caps
+//!   the returned output around any middle-of-log error lines and prints the `.raw` path.
+//!
+//! Expired `.raw` files (older than 24 hours) are pruned automatically on write.
+
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 #[cfg(unix)]
@@ -5,12 +14,18 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+/// Settings controlling when `tkr` writes `.raw` files and caps oversized outputs.
 #[derive(Debug, Clone)]
 pub struct SpillConfig {
+    /// Directory where `.raw` recovery files are stored.
     pub dir: PathBuf,
+    /// Minimum raw size required to trigger a Tier-1 spill.
     pub min_raw_bytes: usize,
+    /// Minimum bytes saved required to trigger a Tier-1 spill.
     pub min_saved_bytes: usize,
+    /// Maximum output size before Tier-2 capping triggers (override with `TOKRIM_MAX_BYTES`).
     pub max_output_bytes: usize,
+    /// Age in seconds after which `.raw` files are deleted.
     pub ttl_secs: u64,
     /// When false (e.g. JSON pipelines), `output` stays pure and the pointer is returned in `pointer`.
     pub pointer_on_stdout: bool,
@@ -33,10 +48,14 @@ impl Default for SpillConfig {
     }
 }
 
+/// Result returned by [`maybe_spill`].
 #[derive(Debug, Clone)]
 pub struct SpillOutcome {
+    /// Final bytes to write to `stdout`.
     pub output: Vec<u8>,
+    /// Path to the saved `.raw` file when a spill occurred.
     pub spill_path: Option<PathBuf>,
+    /// One-line recovery pointer (`[tkr: compacted ... | raw: ...]`) when a spill occurred.
     pub pointer: Option<String>,
 }
 
@@ -168,6 +187,7 @@ pub fn prune_expired(dir: &Path, ttl_secs: u64) -> io::Result<usize> {
     Ok(removed)
 }
 
+/// Creates `dir` recursively with `0700` permissions on Unix.
 fn ensure_private_dir(dir: &Path) -> io::Result<()> {
     if !dir.exists() {
         let mut builder = fs::DirBuilder::new();
@@ -233,6 +253,7 @@ fn error_focused_cap_utf8(bytes: &[u8], max_bytes: usize) -> Vec<u8> {
     out
 }
 
+/// Matches common compiler, test-runner, and CI failure markers.
 fn is_error_line(line: &str) -> bool {
     let lower = line.to_ascii_lowercase();
     lower.contains("error[")
@@ -244,6 +265,7 @@ fn is_error_line(line: &str) -> bool {
         || line.contains("FAILED")
 }
 
+/// Walks backward from `idx` to the nearest valid UTF-8 character boundary.
 fn floor_char_boundary(s: &str, mut idx: usize) -> usize {
     if idx >= s.len() {
         return s.len();
@@ -254,6 +276,7 @@ fn floor_char_boundary(s: &str, mut idx: usize) -> usize {
     idx
 }
 
+/// Walks forward from `idx` to the nearest valid UTF-8 character boundary.
 fn ceil_char_boundary(s: &str, mut idx: usize) -> usize {
     if idx >= s.len() {
         return s.len();
@@ -264,6 +287,7 @@ fn ceil_char_boundary(s: &str, mut idx: usize) -> usize {
     idx
 }
 
+/// Formats a byte count as `B` or `KB` with one decimal place.
 fn fmt_bytes(n: usize) -> String {
     if n >= 1024 {
         format!("{:.1}KB", n as f64 / 1024.0)

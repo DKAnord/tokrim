@@ -1,3 +1,9 @@
+//! `PreToolUse` hook handler (`tkr hook <antigravity|claude>`).
+//!
+//! Reads the agent's JSON hook payload from `stdin`, checks whether the command is a
+//! single allowlisted `gh`, `curl`, or `wget` call (with no shell pipes or redirects),
+//! and emits the agent-specific JSON decision to rewrite it to `tkr <cmd>`.
+
 use std::io::{self, Read};
 
 use serde_json::{Value, json};
@@ -38,6 +44,8 @@ pub fn run_hook(args: &[String]) -> i32 {
     0
 }
 
+/// Handles Antigravity `PreToolUse` JSON (`toolCall.args.CommandLine`) and prints
+/// an `allow` decision with an optional `overwrite.CommandLine`.
 fn handle_antigravity(val: &Value) {
     let cmd = val
         .get("toolCall")
@@ -60,6 +68,8 @@ fn handle_antigravity(val: &Value) {
     println!("{{\"decision\":\"allow\"}}");
 }
 
+/// Handles Claude Code `PreToolUse` JSON (`tool_input.command`) and prints
+/// `hookSpecificOutput.updatedInput.command` when a rewrite applies.
 fn handle_claude(val: &Value) {
     let cmd = val
         .get("tool_input")
@@ -125,6 +135,8 @@ pub fn rewrite_command(cmd: &str) -> Option<String> {
     Some(format!("tkr {}", rest))
 }
 
+/// Detects unquoted shell operators (`|`, `>`, `<`, `;`, `&`, newline) so piped or
+/// redirected commands pass through untouched.
 fn contains_shell_operators(cmd: &str) -> bool {
     let mut in_single = false;
     let mut in_double = false;
@@ -145,6 +157,8 @@ fn contains_shell_operators(cmd: &str) -> bool {
     false
 }
 
+/// Splits a shell command into words while respecting single quotes, double quotes,
+/// and backslash escapes. Returns `None` on unclosed quotes.
 fn split_shell_words(cmd: &str) -> Option<Vec<String>> {
     let mut words = Vec::new();
     let mut current = String::new();

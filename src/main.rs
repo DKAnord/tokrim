@@ -1,3 +1,11 @@
+//! CLI entrypoint for `tokrim` (`tkr`).
+//!
+//! `tkr` runs in two modes:
+//! - Built-in commands (`init`, `doctor`, `hook`, `pipe`, `stats`, `completions`).
+//! - Proxy mode (`tkr gh ...`, `tkr curl ...`, `tkr wget ...`, or symlink/shim invocation),
+//!   where `tkr` runs the upstream binary, compacts captured `stdout`, optionally spills raw
+//!   bytes to a `.raw` file, records savings, and preserves the upstream exit code.
+
 use std::io::{self, Read, Write};
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
@@ -49,6 +57,8 @@ fn main() {
     exit(run_proxy(tool, &args));
 }
 
+/// Reads `stdin` from a pipe (`cmd | tkr pipe`), picks a pipeline from flags or
+/// content sniffing, and writes compacted output to `stdout`.
 fn run_pipe(args: &[String]) -> i32 {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
@@ -111,6 +121,8 @@ fn run_pipe(args: &[String]) -> i32 {
     0
 }
 
+/// Wraps an upstream `gh`, `curl`, or `wget` command: passes through when bypassed
+/// or redirected to a regular file, and otherwise captures, compacts, and spills `stdout`.
 fn run_proxy(tool: TargetTool, args: &[String]) -> i32 {
     let Some(upstream) = runner::find_upstream_binary(tool.as_str()) else {
         eprintln!("tkr: upstream binary '{}' not found in PATH", tool.as_str());
@@ -152,6 +164,11 @@ fn run_proxy(tool: TargetTool, args: &[String]) -> i32 {
     exit_code_from_status(exec.status)
 }
 
+/// Runs the selected [`Transformer`] on `raw`, applies [`spill::maybe_spill`], and
+/// records byte savings in `stats.tsv`.
+///
+/// For `Pipeline::Json(_)`, `cfg.pointer_on_stdout` is set to `false` so `stdout`
+/// stays valid JSON and any spill pointer is printed to `stderr`.
 fn apply_pipeline(pipeline: Pipeline, tool: &str, args: &[String], raw: Vec<u8>) -> Vec<u8> {
     if pipeline == Pipeline::Passthrough {
         return raw;
@@ -188,6 +205,7 @@ fn apply_pipeline(pipeline: Pipeline, tool: &str, args: &[String], raw: Vec<u8>)
     out_bytes
 }
 
+/// Converts a process [`ExitStatus`] into a shell exit code (`128 + signal` on Unix).
 fn exit_code_from_status(status: ExitStatus) -> i32 {
     if let Some(code) = status.code() {
         return code;
@@ -199,6 +217,7 @@ fn exit_code_from_status(status: ExitStatus) -> i32 {
     1
 }
 
+/// Prints top-level `tkr --help` usage text.
 fn print_help() {
     println!(
         "tkr {} — trim noisy gh, curl, and wget output for AI coding agents\n\n\
