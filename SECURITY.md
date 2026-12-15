@@ -2,11 +2,11 @@
 
 ## Supported Versions
 
-Only the latest `0.1.x` release of `tokrim` (`tkr`) receives security updates.
+Only the latest `0.4.x` release of `tokrim` (`tkr`) receives security updates.
 
 | Version | Supported |
 | :--- | :--- |
-| `0.1.x` (latest) | Yes |
+| `0.4.x` (latest) | Yes |
 | `< 0.1.0` | No |
 
 ---
