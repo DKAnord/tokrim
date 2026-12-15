@@ -29,6 +29,9 @@ pub struct SpillConfig {
     pub ttl_secs: u64,
     /// When false (e.g. JSON pipelines), `output` stays pure and the pointer is returned in `pointer`.
     pub pointer_on_stdout: bool,
+    /// When true, oversized outputs (> `max_output_bytes`) are sliced around errors.
+    /// Set to false for JSON pipelines so `stdout` stays valid JSON.
+    pub cap_utf8_on_overflow: bool,
 }
 
 impl Default for SpillConfig {
@@ -44,6 +47,7 @@ impl Default for SpillConfig {
             max_output_bytes,
             ttl_secs: 86_400,
             pointer_on_stdout: true,
+            cap_utf8_on_overflow: true,
         }
     }
 }
@@ -131,7 +135,7 @@ pub fn maybe_spill(
     };
     file.write_all(raw)?;
 
-    let mut out = if tier2 {
+    let mut out = if tier2 && cfg.cap_utf8_on_overflow {
         error_focused_cap_utf8(compacted, cfg.max_output_bytes)
     } else {
         compacted.to_vec()

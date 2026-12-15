@@ -30,7 +30,8 @@ impl Transformer for JsonTransformer {
 
         compact_value(&mut val, self.profile);
 
-        match serde_json::to_vec(&val) {
+        let max_bytes = max_json_bytes();
+        match cap_json_value(&mut val, max_bytes) {
             Ok(out) => {
                 let compacted = out.len() != input.len() || out != input;
                 TransformResult {
@@ -43,6 +44,68 @@ impl Transformer for JsonTransformer {
                 compacted: false,
             },
         }
+    }
+}
+
+/// Resolves the JSON output budget from `TOKRIM_MAX_BYTES` (default `32_768`).
+pub fn max_json_bytes() -> usize {
+    std::env::var("TOKRIM_MAX_BYTES")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(32_768)
+}
+
+/// Serializes `val` and structurally trims the largest arrays when needed so the
+/// output fits within `max_bytes` while remaining valid JSON.
+pub fn cap_json_value(val: &mut Value, max_bytes: usize) -> serde_json::Result<Vec<u8>> {
+    let mut out = serde_json::to_vec(val)?;
+    while out.len() > max_bytes {
+        if !shrink_largest_array(val) {
+            break;
+        }
+        out = serde_json::to_vec(val)?;
+    }
+    Ok(out)
+}
+
+/// Finds the largest multi-element array in `val` and halves its length.
+fn shrink_largest_array(val: &mut Value) -> bool {
+    fn find_best<'a>(v: &'a mut Value, best_len: &mut usize) -> Option<&'a mut Vec<Value>> {
+        match v {
+            Value::Array(arr) => {
+                let mut best: Option<&mut Vec<Value>> = None;
+                if arr.len() > *best_len {
+                    *best_len = arr.len();
+                    // Check children first only if we don't keep a reference to `arr`.
+                    return Some(arr);
+                }
+                for item in arr.iter_mut() {
+                    if let Some(cand) = find_best(item, best_len) {
+                        best = Some(cand);
+                    }
+                }
+                best
+            }
+            Value::Object(map) => {
+                let mut best: Option<&mut Vec<Value>> = None;
+                for child in map.values_mut() {
+                    if let Some(cand) = find_best(child, best_len) {
+                        best = Some(cand);
+                    }
+                }
+                best
+            }
+            _ => None,
+        }
+    }
+
+    let mut best_len = 1;
+    if let Some(arr) = find_best(val, &mut best_len) {
+        let keep = (arr.len() / 2).max(1);
+        arr.truncate(keep);
+        true
+    } else {
+        false
     }
 }
 

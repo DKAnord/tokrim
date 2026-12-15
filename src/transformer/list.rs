@@ -31,6 +31,7 @@ impl Transformer for ListTransformer {
                 .split('\t')
                 .map(str::trim)
                 .filter(|c| !c.is_empty())
+                .map(compact_list_cell)
                 .collect();
             if !cols.is_empty() {
                 out.push_str(&cols.join(" | "));
@@ -44,4 +45,24 @@ impl Transformer for ListTransformer {
             compacted,
         }
     }
+}
+
+/// Trims RFC3339 timestamps (`YYYY-MM-DDTHH:MM:SSZ`) down to the date (`YYYY-MM-DD`)
+/// so list tables stay compact without dropping any column.
+fn compact_list_cell(cell: &str) -> &str {
+    let b = cell.as_bytes();
+    if b.len() >= 20
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b[10] == b'T'
+        && b[13] == b':'
+        && b[16] == b':'
+        && b.ends_with(b"Z")
+        && b[0..4].iter().all(u8::is_ascii_digit)
+        && b[5..7].iter().all(u8::is_ascii_digit)
+        && b[8..10].iter().all(u8::is_ascii_digit)
+    {
+        return &cell[..10];
+    }
+    cell
 }

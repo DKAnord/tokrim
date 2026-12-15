@@ -1066,3 +1066,63 @@ fn init_code_mode_appends_idempotently_to_existing_rules() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn list_trims_iso_timestamps_and_shrinks_piped_gh_pr_list() {
+    use tokrim::transformer::list::ListTransformer;
+
+    let raw = "2350\tfix: clear stop event\tzdantea:fix/ws\tOPEN\t2026-12-06T20:08:21Z\n\
+               2347\tci: prevent duplicate prs\tuser:fix/docs\tOPEN\t2026-12-05T10:33:40Z\n";
+    let ctx = TransformContext {
+        tool: "gh",
+        args: &s(&["pr", "list"]),
+    };
+    let res = ListTransformer.transform(raw.as_bytes(), &ctx);
+    let out = String::from_utf8(res.output).unwrap();
+    assert!(res.compacted);
+    assert!(out.len() < raw.len());
+    assert!(out.contains("2026-12-06\n"));
+    assert!(!out.contains("T20:08:21Z"));
+}
+
+#[test]
+fn json_cap_preserves_valid_json_above_budget() {
+    use serde_json::{Value, json};
+    use tokrim::transformer::json::cap_json_value;
+
+    let items: Vec<Value> = (0..300)
+        .map(|i| json!({"id": i, "num": format!("0.1.{}", i), "yanked": false}))
+        .collect();
+    let mut val = json!({
+        "crate": {"id": "serde_json"},
+        "versions": items
+    });
+
+    let out = cap_json_value(&mut val, 2048).unwrap();
+    assert!(out.len() <= 2048);
+    let parsed: Value = serde_json::from_slice(&out).expect("capped JSON must remain valid");
+    assert_eq!(parsed["crate"]["id"], "serde_json");
+    assert!(parsed["versions"].as_array().unwrap().len() < 300);
+}
+
+#[test]
+fn spill_respects_cap_utf8_on_overflow_false() {
+    let tmp_dir = std::env::temp_dir().join(format!("tokrim-json-spill-{}", fastrand::u64(..)));
+    let cfg = SpillConfig {
+        dir: tmp_dir.clone(),
+        min_raw_bytes: 100,
+        min_saved_bytes: 10,
+        max_output_bytes: 200,
+        ttl_secs: 3600,
+        pointer_on_stdout: false,
+        cap_utf8_on_overflow: false,
+    };
+    let raw = vec![b'x'; 500];
+    let compacted = br#"{"ok":true,"items":[1,2,3]}"#.repeat(10);
+    let outcome = maybe_spill(&raw, &compacted, "curl", &cfg).unwrap();
+    assert_eq!(outcome.output, compacted);
+    assert!(outcome.spill_path.is_some());
+    assert!(outcome.pointer.is_some());
+
+    let _ = fs::remove_dir_all(&tmp_dir);
+}
