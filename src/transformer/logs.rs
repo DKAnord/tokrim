@@ -136,16 +136,21 @@ fn strip_ansi(input: &str) -> String {
     out
 }
 
-/// Strips leading GitHub Actions / RFC3339 timestamps like `2026-12-10T12:00:01.1000000Z `.
-fn strip_iso_timestamp(line: &str) -> &str {
+/// Returns true when `line` begins with an RFC3339 timestamp (`YYYY-MM-DDTHH:MM:SS...`).
+pub(crate) fn starts_with_rfc3339_timestamp(line: &str) -> bool {
     let b = line.as_bytes();
-    if b.len() >= 20
+    b.len() >= 20
         && b[4] == b'-'
         && b[7] == b'-'
         && b[10] == b'T'
         && b[13] == b':'
         && b[16] == b':'
-        && b[0..4].iter().all(|c| c.is_ascii_digit())
+        && b[0..4].iter().all(u8::is_ascii_digit)
+}
+
+/// Strips leading GitHub Actions / RFC3339 timestamps like `2026-12-10T12:00:01.1000000Z `.
+fn strip_iso_timestamp(line: &str) -> &str {
+    if starts_with_rfc3339_timestamp(line)
         && let Some(z_pos) = line[19..].find('Z')
     {
         let after_z = 19 + z_pos + 1;

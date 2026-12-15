@@ -1086,23 +1086,30 @@ fn list_trims_iso_timestamps_and_shrinks_piped_gh_pr_list() {
 }
 
 #[test]
-fn json_cap_preserves_valid_json_above_budget() {
+fn json_cap_preserves_valid_json_above_budget_and_handles_nested_arrays() {
     use serde_json::{Value, json};
     use tokrim::transformer::json::cap_json_value;
 
     let items: Vec<Value> = (0..300)
         .map(|i| json!({"id": i, "num": format!("0.1.{}", i), "yanked": false}))
         .collect();
-    let mut val = json!({
-        "crate": {"id": "serde_json"},
-        "versions": items
-    });
+    let mut val = json!([
+        {"meta": "small"},
+        {"crate": {"id": "serde_json"}, "versions": items}
+    ]);
 
     let out = cap_json_value(&mut val, 2048).unwrap();
     assert!(out.len() <= 2048);
     let parsed: Value = serde_json::from_slice(&out).expect("capped JSON must remain valid");
-    assert_eq!(parsed["crate"]["id"], "serde_json");
-    assert!(parsed["versions"].as_array().unwrap().len() < 300);
+    assert_eq!(parsed[1]["crate"]["id"], "serde_json");
+    assert!(parsed[1]["versions"].as_array().unwrap().len() < 300);
+
+    let obj_items: Vec<Value> = (0..200).map(|i| json!({"id": i, "name": "item"})).collect();
+    let mut obj_val = json!({"crate": "serde_json", "versions": obj_items});
+    let obj_out = cap_json_value(&mut obj_val, 1024).unwrap();
+    assert!(obj_out.len() <= 1024);
+    let obj_parsed: Value = serde_json::from_slice(&obj_out).unwrap();
+    assert_eq!(obj_parsed["_tkr_truncated"], json!(true));
 }
 
 #[test]
@@ -1125,4 +1132,80 @@ fn spill_respects_cap_utf8_on_overflow_false() {
     assert!(outcome.pointer.is_some());
 
     let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn html_preserves_tables_code_langs_entities_and_spa_metadata() {
+    use tokrim::transformer::html::HtmlTransformer;
+
+    let html = r#"
+    <html><body><main>
+      <h1>Docs &mdash; Guide &#x2192; v2</h1>
+      <pre><code class="language-rust">fn main() {}</code></pre>
+      <table>
+        <tr><th>Flag</th><th>Meaning</th></tr>
+        <tr><td><code>-c</code></td><td>Show comments</td></tr>
+      </table>
+    </main></body></html>"#;
+    let ctx = TransformContext {
+        tool: "curl",
+        args: &s(&["-sL", "https://example.com"]),
+    };
+    let res = HtmlTransformer.transform(html.as_bytes(), &ctx);
+    let out = String::from_utf8(res.output).unwrap();
+    assert!(out.contains("# Docs — Guide → v2"));
+    assert!(out.contains("```rust\nfn main() {}\n```"));
+    assert!(out.contains("| Flag | Meaning |\n| --- | --- |\n| `-c` | Show comments |"));
+
+    let spa_html = r#"<html><head>
+      <title>My SPA App &ndash; Dashboard</title>
+      <meta name="description" content="Fast analytics for teams &amp; devs">
+    </head><body><div id="root"></div></body></html>"#;
+    let spa_res = HtmlTransformer.transform(spa_html.as_bytes(), &ctx);
+    let spa_out = String::from_utf8(spa_res.output).unwrap();
+    assert!(spa_out.contains("# My SPA App – Dashboard"));
+    assert!(spa_out.contains("Fast analytics for teams & devs"));
+}
+
+#[test]
+fn router_and_diff_handle_expanded_gh_subcommands_and_generated_files() {
+    use tokrim::transformer::diff::DiffTransformer;
+
+    assert!(!should_bypass(TargetTool::Gh, &s(&["pr", "checks", "42"])));
+    assert!(!should_bypass(
+        TargetTool::Gh,
+        &s(&["search", "issues", "tokrim"])
+    ));
+    assert!(!should_bypass(
+        TargetTool::Gh,
+        &s(&["release", "view", "v0.4.0"])
+    ));
+    assert!(!should_bypass(TargetTool::Gh, &s(&["repo", "view"])));
+    assert_eq!(
+        select_pipeline(
+            TargetTool::Gh,
+            &s(&["pr", "checks", "42"]),
+            b"ci\tpass\t1m\n"
+        ),
+        Pipeline::List
+    );
+    assert_eq!(
+        select_pipeline(
+            TargetTool::Gh,
+            &s(&["release", "view", "v0.4.0"]),
+            b"## Notes\n"
+        ),
+        Pipeline::Markdown
+    );
+
+    let diff = "diff --git a/dist/app.min.js b/dist/app.min.js\n+minified()\n\
+                diff --git a/src/lib.rs b/src/lib.rs\n+pub fn ok() {}\n";
+    let ctx = TransformContext {
+        tool: "gh",
+        args: &s(&["pr", "diff"]),
+    };
+    let res = DiffTransformer.transform(diff.as_bytes(), &ctx);
+    let out = String::from_utf8(res.output).unwrap();
+    assert!(out.contains("[tkr: omitted generated diff dist/app.min.js (2 lines)]"));
+    assert!(out.contains("+pub fn ok() {}"));
 }

@@ -82,7 +82,6 @@ fn run_pipe(args: &[String]) -> i32 {
         return 0;
     }
 
-    const MAX_PIPE_BYTES: usize = 32 * 1024 * 1024;
     let mut raw = Vec::new();
     let mut stdin = io::stdin().lock();
     let mut buf = [0u8; 65_536];
@@ -90,7 +89,7 @@ fn run_pipe(args: &[String]) -> i32 {
         match stdin.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => {
-                if raw.len() + n > MAX_PIPE_BYTES {
+                if raw.len() + n > runner::MAX_CAPTURE_BYTES {
                     let mut out = io::stdout().lock();
                     if out.write_all(&raw).is_err()
                         || out.write_all(&buf[..n]).is_err()

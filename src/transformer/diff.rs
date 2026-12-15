@@ -41,20 +41,28 @@ impl Transformer for DiffTransformer {
     }
 }
 
-/// Emits either a one-line summary (for lockfiles) or the full `diff --git` chunk.
+/// Emits either a one-line summary (for lockfiles/generated artifacts) or the full `diff --git` chunk.
 fn flush_chunk(out: &mut String, chunk: &str, path: Option<&str>) {
     if chunk.is_empty() {
         return;
     }
-    if let Some(p) = path
-        && is_lockfile_or_noise_path(p)
-    {
-        let line_count = chunk.lines().count();
-        out.push_str(&format!(
-            "[tkr: omitted lockfile diff {} ({} lines)]\n",
-            p, line_count
-        ));
-        return;
+    if let Some(p) = path {
+        if is_lockfile_path(p) {
+            let line_count = chunk.lines().count();
+            out.push_str(&format!(
+                "[tkr: omitted lockfile diff {} ({} lines)]\n",
+                p, line_count
+            ));
+            return;
+        }
+        if is_generated_noise_path(p) {
+            let line_count = chunk.lines().count();
+            out.push_str(&format!(
+                "[tkr: omitted generated diff {} ({} lines)]\n",
+                p, line_count
+            ));
+            return;
+        }
     }
     out.push_str(chunk);
 }
@@ -67,7 +75,7 @@ fn extract_diff_path(rest: &str) -> Option<String> {
 }
 
 /// Returns true when the filename matches a known dependency lockfile.
-fn is_lockfile_or_noise_path(path: &str) -> bool {
+fn is_lockfile_path(path: &str) -> bool {
     let filename = path.rsplit('/').next().unwrap_or(path);
     matches!(
         filename,
@@ -81,4 +89,14 @@ fn is_lockfile_or_noise_path(path: &str) -> bool {
             | "go.sum"
             | "bun.lockb"
     )
+}
+
+/// Returns true when the path is a minified bundle, source map, snapshot, or generated protobuf.
+fn is_generated_noise_path(path: &str) -> bool {
+    path.ends_with(".min.js")
+        || path.ends_with(".min.css")
+        || path.ends_with(".js.map")
+        || path.ends_with(".css.map")
+        || path.ends_with(".snap")
+        || path.ends_with(".pb.go")
 }

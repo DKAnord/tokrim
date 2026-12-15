@@ -15,8 +15,8 @@ use std::{env, fs};
 
 /// Hard ceiling (32 MB) for in-memory `stdout` buffering. Above this limit,
 /// `tkr` flushes what it buffered and streams the remainder directly to `stdout`
-/// so huge accidental binary downloads never cause OOM.
-const MAX_CAPTURE_BYTES: usize = 32 * 1024 * 1024;
+/// so huge accidental binary downloads stay bounded in memory.
+pub const MAX_CAPTURE_BYTES: usize = 32 * 1024 * 1024;
 
 /// Result of running an upstream binary with `stdout` capture.
 pub struct ExecutionOutput {
