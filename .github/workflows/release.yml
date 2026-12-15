@@ -94,3 +94,78 @@ jobs:
           files: |
             artifacts/tkr-*
             artifacts/SHA256SUMS.txt
+
+  homebrew:
+    name: Update Homebrew Tap
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Update Formula/tkr.rb in devxdh/homebrew-tap
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "HOMEBREW_TAP_TOKEN is not set; skipping Homebrew tap update."
+            exit 0
+          fi
+
+          VERSION="${GITHUB_REF_NAME#v}"
+          SHA_MAC_ARM=$(sha256sum artifacts/tkr-aarch64-apple-darwin.tar.gz | awk '{print $1}')
+          SHA_MAC_X64=$(sha256sum artifacts/tkr-x86_64-apple-darwin.tar.gz | awk '{print $1}')
+          SHA_LIN_ARM=$(sha256sum artifacts/tkr-aarch64-unknown-linux-gnu.tar.gz | awk '{print $1}')
+          SHA_LIN_X64=$(sha256sum artifacts/tkr-x86_64-unknown-linux-gnu.tar.gz | awk '{print $1}')
+
+          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/devxdh/homebrew-tap.git" tap
+          cd tap
+          mkdir -p Formula
+          cat > Formula/tkr.rb <<EOF
+          class Tkr < Formula
+            desc "Trim noisy gh CLI and curl/wget output for AI coding agents"
+            homepage "https://github.com/devxdh/tokrim"
+            version "${VERSION}"
+            license "MIT"
+
+            on_macos do
+              if Hardware::CPU.arm?
+                url "https://github.com/devxdh/tokrim/releases/download/v${VERSION}/tkr-aarch64-apple-darwin.tar.gz"
+                sha256 "${SHA_MAC_ARM}"
+              else
+                url "https://github.com/devxdh/tokrim/releases/download/v${VERSION}/tkr-x86_64-apple-darwin.tar.gz"
+                sha256 "${SHA_MAC_X64}"
+              end
+            end
+
+            on_linux do
+              if Hardware::CPU.arm? && Hardware::CPU.is_64_bit?
+                url "https://github.com/devxdh/tokrim/releases/download/v${VERSION}/tkr-aarch64-unknown-linux-gnu.tar.gz"
+                sha256 "${SHA_LIN_ARM}"
+              else
+                url "https://github.com/devxdh/tokrim/releases/download/v${VERSION}/tkr-x86_64-unknown-linux-gnu.tar.gz"
+                sha256 "${SHA_LIN_X64}"
+              end
+            end
+
+            def install
+              bin.install "tkr"
+            end
+
+            test do
+              assert_match "tkr #{version}", shell_output("#{bin}/tkr --version")
+            end
+          end
+          EOF
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/tkr.rb
+          if git diff --cached --quiet; then
+            echo "Formula/tkr.rb already up to date."
+          else
+            git commit -m "tkr ${VERSION}"
+            git push
+          fi
