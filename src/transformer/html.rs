@@ -9,7 +9,7 @@ use std::borrow::Cow;
 
 use memchr::memchr;
 
-use crate::transformer::{TransformContext, TransformResult, Transformer};
+use crate::transformer::{TransformContext, TransformResult, Transformer, collapse_blank_lines};
 
 /// HTML-to-Markdown compactor for HTTP web pages and search results.
 ///
@@ -28,7 +28,13 @@ impl Transformer for HtmlTransformer {
 
         let (status_prefix, body) = split_http_headers(raw_text);
         let region = select_main_region(body);
-        let md = html_to_markdown(region);
+        let mut md = html_to_markdown(region);
+        if md.trim().len() < 40 {
+            let meta = extract_spa_metadata(body);
+            if !meta.is_empty() {
+                md = meta;
+            }
+        }
 
         let mut out = String::with_capacity(md.len() + 64);
         if let Some(status) = status_prefix {
@@ -103,6 +109,11 @@ struct HtmlScanState {
     in_code: bool,
     link_href: Option<String>,
     link_text: String,
+    in_cell: bool,
+    cell_buf: String,
+    cell_is_header: bool,
+    row_has_header: bool,
+    table_row: Vec<String>,
 }
 
 impl HtmlScanState {
@@ -115,6 +126,11 @@ impl HtmlScanState {
             in_code: false,
             link_href: None,
             link_text: String::new(),
+            in_cell: false,
+            cell_buf: String::new(),
+            cell_is_header: false,
+            row_has_header: false,
+            table_row: Vec::new(),
         }
     }
 
@@ -140,9 +156,22 @@ impl HtmlScanState {
                 ensure_newline(&mut self.out);
                 self.out.push_str("```\n");
             }
+            "code" if self.in_pre => {
+                if let Some(lang) = extract_code_language(tag_raw)
+                    && self.out.ends_with("```\n")
+                {
+                    self.out.pop();
+                    self.out.push_str(&lang);
+                    self.out.push('\n');
+                }
+            }
             "code" if !self.in_pre => {
                 self.in_code = true;
-                self.out.push('`');
+                if self.in_cell {
+                    self.cell_buf.push('`');
+                } else {
+                    self.out.push('`');
+                }
             }
             "h1" => {
                 ensure_newline(&mut self.out);
@@ -164,11 +193,27 @@ impl HtmlScanState {
                 ensure_newline(&mut self.out);
                 self.out.push_str("- ");
             }
-            "p" | "br" | "div" | "tr" | "section" => {
-                ensure_newline(&mut self.out);
+            "tr" => {
+                self.table_row.clear();
+                self.row_has_header = false;
+                self.in_cell = false;
+            }
+            "th" | "td" => {
+                self.in_cell = true;
+                self.cell_is_header = tag_name == "th";
+                self.cell_buf.clear();
+            }
+            "p" | "br" | "div" | "section" => {
+                if self.in_cell {
+                    if !self.cell_buf.ends_with(' ') && !self.cell_buf.is_empty() {
+                        self.cell_buf.push(' ');
+                    }
+                } else {
+                    ensure_newline(&mut self.out);
+                }
             }
             "a" => {
-                if let Some(href) = extract_href(tag_raw)
+                if let Some(href) = extract_attr(tag_raw, "href")
                     && !href.starts_with("javascript:")
                     && href != "#"
                 {
@@ -189,16 +234,59 @@ impl HtmlScanState {
             }
             "code" if !self.in_pre && self.in_code => {
                 self.in_code = false;
-                self.out.push('`');
+                if self.in_cell {
+                    self.cell_buf.push('`');
+                } else {
+                    self.out.push('`');
+                }
             }
-            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "li" | "div" | "tr" => {
-                ensure_newline(&mut self.out);
+            "th" | "td" if self.in_cell => {
+                self.in_cell = false;
+                if self.cell_is_header {
+                    self.row_has_header = true;
+                }
+                let cell = self.cell_buf.trim().replace('|', "\\|");
+                self.table_row.push(cell);
+                self.cell_buf.clear();
+            }
+            "tr" => {
+                if self.in_cell {
+                    self.in_cell = false;
+                    let cell = self.cell_buf.trim().replace('|', "\\|");
+                    self.table_row.push(cell);
+                    self.cell_buf.clear();
+                }
+                if !self.table_row.is_empty() {
+                    ensure_newline(&mut self.out);
+                    self.out.push_str("| ");
+                    self.out.push_str(&self.table_row.join(" | "));
+                    self.out.push_str(" |\n");
+                    if self.row_has_header {
+                        self.out.push('|');
+                        for _ in &self.table_row {
+                            self.out.push_str(" --- |");
+                        }
+                        self.out.push('\n');
+                    }
+                    self.table_row.clear();
+                    self.row_has_header = false;
+                }
+            }
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "li" | "div" => {
+                if !self.in_cell {
+                    ensure_newline(&mut self.out);
+                }
             }
             "a" => {
                 if let Some(href) = self.link_href.take() {
                     let label = self.link_text.trim();
                     if !label.is_empty() {
-                        self.out.push_str(&format!("[{}]({})", label, href));
+                        let md_link = format!("[{}]({})", label, href);
+                        if self.in_cell {
+                            self.cell_buf.push_str(&md_link);
+                        } else {
+                            self.out.push_str(&md_link);
+                        }
                     }
                     self.link_text.clear();
                 }
@@ -301,6 +389,8 @@ fn html_to_markdown(html: &str) -> String {
 
         if state.link_href.is_some() {
             state.link_text.push_str(&decoded);
+        } else if state.in_cell {
+            push_collapsed_text(&mut state.cell_buf, &decoded);
         } else if state.in_pre || state.in_code {
             state.out.push_str(&decoded);
         } else {
@@ -331,20 +421,21 @@ fn find_closing_tag_ci(haystack: &str, tag: &str) -> Option<usize> {
     None
 }
 
-/// Extracts the `href` attribute value from an `<a ...>` opening tag.
-fn extract_href(tag_raw: &str) -> Option<String> {
+/// Extracts an attribute value (`attr="val"`, `attr='val'`, or unquoted) from a raw tag.
+fn extract_attr(tag_raw: &str, attr: &str) -> Option<String> {
     let lower = tag_raw.to_ascii_lowercase();
+    let pat = format!("{}=", attr);
     let mut from = 0;
     let idx = loop {
-        let rel = lower[from..].find("href=")?;
+        let rel = lower[from..].find(&pat)?;
         let candidate = from + rel;
         let prev_ok = candidate == 0 || lower.as_bytes()[candidate - 1].is_ascii_whitespace();
         if prev_ok {
             break candidate;
         }
-        from = candidate + 5;
+        from = candidate + pat.len();
     };
-    let rest = tag_raw[idx + 5..].trim_start();
+    let rest = tag_raw[idx + pat.len()..].trim_start();
     let quote = rest.chars().next()?;
     if quote == '"' || quote == '\'' {
         let inner = &rest[1..];
@@ -356,19 +447,136 @@ fn extract_href(tag_raw: &str) -> Option<String> {
     }
 }
 
-/// Decodes common HTML entities without allocating when no `&` is present.
+/// Extracts `language-xxx` or `lang-xxx` from `<code class="...">`.
+fn extract_code_language(tag_raw: &str) -> Option<String> {
+    let class_attr = extract_attr(tag_raw, "class")?;
+    for token in class_attr.split_whitespace() {
+        if let Some(lang) = token
+            .strip_prefix("language-")
+            .or_else(|| token.strip_prefix("lang-"))
+            && !lang.is_empty()
+            && lang
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'+'))
+        {
+            return Some(lang.to_string());
+        }
+    }
+    None
+}
+
+/// Extracts `<title>`, `<meta name="description">`, and JSON-LD blocks for JS-rendered SPAs.
+fn extract_spa_metadata(html: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    let mut parts = Vec::new();
+
+    if let Some(title) = extract_tag_inner(html, &lower, "title") {
+        let clean = decode_entities(title.trim());
+        if !clean.trim().is_empty() {
+            parts.push(format!("# {}", clean.trim()));
+        }
+    }
+
+    let mut pos = 0;
+    while let Some(rel) = lower[pos..].find("<meta") {
+        let start = pos + rel;
+        let Some(gt_rel) = lower[start..].find('>') else {
+            break;
+        };
+        let tag_raw = &html[start + 1..start + gt_rel];
+        let name = extract_attr(tag_raw, "name")
+            .or_else(|| extract_attr(tag_raw, "property"))
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if matches!(name.as_str(), "description" | "og:description")
+            && let Some(content) = extract_attr(tag_raw, "content")
+        {
+            let clean = decode_entities(content.trim());
+            if !clean.trim().is_empty() {
+                parts.push(clean.trim().to_string());
+            }
+        }
+        pos = start + gt_rel + 1;
+    }
+
+    if parts.is_empty() {
+        String::new()
+    } else {
+        parts.join("\n\n") + "\n"
+    }
+}
+
+/// Decodes common named and numeric HTML entities without allocating when no `&` is present.
 fn decode_entities(s: &str) -> Cow<'_, str> {
     if !s.contains('&') {
         return Cow::Borrowed(s);
     }
-    Cow::Owned(
-        s.replace("&amp;", "&")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&quot;", "\"")
-            .replace("&#39;", "'")
-            .replace("&nbsp;", " "),
-    )
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        let after = &rest[amp + 1..];
+        if let Some(semi) = after.find(';')
+            && semi <= 10
+        {
+            let tok = &after[..semi];
+            if let Some(ch) = decode_entity_token(tok) {
+                out.push_str(ch);
+                rest = &after[semi + 1..];
+                continue;
+            }
+            if let Some(ch) = decode_numeric_entity(tok) {
+                out.push(ch);
+                rest = &after[semi + 1..];
+                continue;
+            }
+        }
+        out.push('&');
+        rest = after;
+    }
+    out.push_str(rest);
+    Cow::Owned(out)
+}
+
+fn decode_numeric_entity(tok: &str) -> Option<char> {
+    let num_str = tok.strip_prefix('#')?;
+    let code = if let Some(hex) = num_str
+        .strip_prefix('x')
+        .or_else(|| num_str.strip_prefix('X'))
+    {
+        u32::from_str_radix(hex, 16).ok()?
+    } else {
+        num_str.parse::<u32>().ok()?
+    };
+    if code == 0 {
+        return None;
+    }
+    char::from_u32(code)
+}
+
+fn decode_entity_token(tok: &str) -> Option<&'static str> {
+    match tok {
+        "amp" => Some("&"),
+        "lt" => Some("<"),
+        "gt" => Some(">"),
+        "quot" => Some("\""),
+        "apos" | "#39" | "#x27" | "#X27" => Some("'"),
+        "nbsp" | "ensp" | "emsp" => Some(" "),
+        "mdash" => Some("—"),
+        "ndash" => Some("–"),
+        "hellip" => Some("…"),
+        "rsquo" | "lsquo" => Some("'"),
+        "rdquo" | "ldquo" => Some("\""),
+        "rarr" => Some("→"),
+        "larr" => Some("←"),
+        "copy" => Some("©"),
+        "reg" => Some("®"),
+        "trade" => Some("™"),
+        "times" => Some("×"),
+        "middot" => Some("·"),
+        "bull" => Some("•"),
+        _ => None,
+    }
 }
 
 /// Appends `text` to `out` while collapsing consecutive whitespace into single spaces.
@@ -391,29 +599,5 @@ fn push_collapsed_text(out: &mut String, text: &str) {
 fn ensure_newline(out: &mut String) {
     if !out.is_empty() && !out.ends_with('\n') {
         out.push('\n');
-    }
-}
-
-/// Collapses runs of blank lines into at most one blank line and trims line endings.
-fn collapse_blank_lines(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut blank_run = 0usize;
-    for line in input.lines() {
-        let trimmed = line.trim_end();
-        if trimmed.is_empty() {
-            blank_run += 1;
-            if blank_run <= 1 && !out.is_empty() {
-                out.push('\n');
-            }
-        } else {
-            blank_run = 0;
-            out.push_str(trimmed);
-            out.push('\n');
-        }
-    }
-    if out.is_empty() {
-        String::new()
-    } else {
-        out.trim_end().to_string() + "\n"
     }
 }

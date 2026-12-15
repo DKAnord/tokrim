@@ -38,3 +38,27 @@ pub trait Transformer {
     /// Transforms `input` bytes using `ctx` metadata and returns the cleaned output.
     fn transform(&self, input: &[u8], ctx: &TransformContext<'_>) -> TransformResult;
 }
+
+/// Collapses runs of multiple blank lines into at most one blank line and trims trailing spaces.
+pub(crate) fn collapse_blank_lines(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut blank_run = 0usize;
+    for line in input.lines() {
+        let trimmed = line.trim_end();
+        if trimmed.is_empty() {
+            blank_run += 1;
+            if blank_run <= 1 && !out.is_empty() {
+                out.push('\n');
+            }
+        } else {
+            blank_run = 0;
+            out.push_str(trimmed);
+            out.push('\n');
+        }
+    }
+    if out.is_empty() {
+        String::new()
+    } else {
+        out.trim_end().to_string() + "\n"
+    }
+}

@@ -197,9 +197,12 @@ fn is_gh_allowlisted(args: &[String]) -> bool {
     matches!(
         (cmd, sub),
         ("api", _)
-            | ("pr", "view" | "comment" | "diff" | "list")
+            | ("pr", "view" | "comment" | "diff" | "list" | "checks")
             | ("issue", "view" | "comment" | "list")
             | ("run", "view" | "list")
+            | ("search", "issues" | "prs" | "code" | "repos")
+            | ("release", "view" | "list")
+            | ("repo", "view")
     )
 }
 
@@ -221,7 +224,12 @@ pub fn select_pipeline(tool: TargetTool, args: &[String], payload: &[u8]) -> Pip
             if cmd == "pr" && sub == "diff" {
                 return Pipeline::Diff;
             }
-            if matches!((cmd, sub), ("pr" | "issue" | "run", "list")) {
+            if matches!(
+                (cmd, sub),
+                ("pr" | "issue" | "run" | "release", "list")
+                    | ("pr", "checks")
+                    | ("search", "issues" | "prs" | "code" | "repos")
+            ) {
                 return Pipeline::List;
             }
             if cmd == "run" && sub == "view" {
@@ -234,7 +242,9 @@ pub fn select_pipeline(tool: TargetTool, args: &[String], payload: &[u8]) -> Pip
             }
             if matches!(
                 (cmd, sub),
-                ("pr", "view" | "comment") | ("issue", "view" | "comment")
+                ("pr", "view" | "comment")
+                    | ("issue", "view" | "comment")
+                    | ("release" | "repo", "view")
             ) {
                 return Pipeline::Markdown;
             }
@@ -315,16 +325,10 @@ pub fn sniff_pipe_pipeline(args: &[String], payload: &[u8]) -> Pipeline {
 
 /// Checks the first five lines for an RFC3339 timestamp prefix (`YYYY-MM-DDTHH:MM:SS...`).
 fn has_rfc3339_timestamp(sample: &str) -> bool {
-    sample.lines().take(5).any(|line| {
-        let b = line.as_bytes();
-        b.len() >= 20
-            && b[4] == b'-'
-            && b[7] == b'-'
-            && b[10] == b'T'
-            && b[13] == b':'
-            && b[16] == b':'
-            && b[0..4].iter().all(|c| c.is_ascii_digit())
-    })
+    sample
+        .lines()
+        .take(5)
+        .any(crate::transformer::logs::starts_with_rfc3339_timestamp)
 }
 
 /// Strips leading `HTTP/...` response headers (`curl -i`) so content sniffing inspects the body.

@@ -6,7 +6,7 @@
 
 use std::borrow::Cow;
 
-use crate::transformer::{TransformContext, TransformResult, Transformer};
+use crate::transformer::{TransformContext, TransformResult, Transformer, collapse_blank_lines};
 
 /// Compacts GitHub PR, issue, and comment Markdown without ever altering code blocks.
 pub struct MarkdownTransformer;
@@ -277,23 +277,4 @@ fn strip_inline_html_tags(s: &str) -> String {
         }
     }
     out
-}
-
-/// Collapses runs of multiple blank lines into a single blank line and trims trailing spaces.
-fn collapse_blank_lines(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut blank_run = 0usize;
-    for line in input.lines() {
-        if line.trim().is_empty() {
-            blank_run += 1;
-            if blank_run <= 1 {
-                out.push('\n');
-            }
-        } else {
-            blank_run = 0;
-            out.push_str(line.trim_end());
-            out.push('\n');
-        }
-    }
-    out.trim_end().to_string() + "\n"
 }

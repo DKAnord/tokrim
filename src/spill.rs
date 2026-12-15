@@ -34,17 +34,21 @@ pub struct SpillConfig {
     pub cap_utf8_on_overflow: bool,
 }
 
+/// Resolves the output byte budget from `TOKRIM_MAX_BYTES` (default `32_768`).
+pub fn default_max_output_bytes() -> usize {
+    std::env::var("TOKRIM_MAX_BYTES")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(32_768)
+}
+
 impl Default for SpillConfig {
     fn default() -> Self {
-        let max_output_bytes = std::env::var("TOKRIM_MAX_BYTES")
-            .ok()
-            .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(32_768);
         Self {
             dir: resolve_spill_dir(),
             min_raw_bytes: 4096,
             min_saved_bytes: 1024,
-            max_output_bytes,
+            max_output_bytes: default_max_output_bytes(),
             ttl_secs: 86_400,
             pointer_on_stdout: true,
             cap_utf8_on_overflow: true,
@@ -166,7 +170,10 @@ pub fn maybe_spill(
 }
 
 /// Removes `.raw` files in `dir` older than `ttl_secs`.
-pub fn prune_expired(dir: &Path, ttl_secs: u64) -> io::Result<usize> {
+pub fn prune_expired(
+    dir: &Path,
+    ttl_secs: u64,
+) -> io::Result<usize> {
     if !dir.exists() {
         return Ok(0);
     }
@@ -205,7 +212,10 @@ fn ensure_private_dir(dir: &Path) -> io::Result<()> {
 
 /// Caps oversized outputs at `max_bytes` while prioritizing failure/error lines
 /// in the middle of logs so middle-of-run CI failures aren't silently sliced out.
-fn error_focused_cap_utf8(bytes: &[u8], max_bytes: usize) -> Vec<u8> {
+fn error_focused_cap_utf8(
+    bytes: &[u8],
+    max_bytes: usize,
+) -> Vec<u8> {
     if bytes.len() <= max_bytes {
         return bytes.to_vec();
     }
@@ -270,7 +280,10 @@ fn is_error_line(line: &str) -> bool {
 }
 
 /// Walks backward from `idx` to the nearest valid UTF-8 character boundary.
-fn floor_char_boundary(s: &str, mut idx: usize) -> usize {
+fn floor_char_boundary(
+    s: &str,
+    mut idx: usize,
+) -> usize {
     if idx >= s.len() {
         return s.len();
     }
@@ -281,7 +294,10 @@ fn floor_char_boundary(s: &str, mut idx: usize) -> usize {
 }
 
 /// Walks forward from `idx` to the nearest valid UTF-8 character boundary.
-fn ceil_char_boundary(s: &str, mut idx: usize) -> usize {
+fn ceil_char_boundary(
+    s: &str,
+    mut idx: usize,
+) -> usize {
     if idx >= s.len() {
         return s.len();
     }
