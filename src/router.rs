@@ -10,6 +10,7 @@ use std::path::Path;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetTool {
     Gh,
+    Glab,
     Curl,
     Wget,
     Unknown,
@@ -20,6 +21,7 @@ impl TargetTool {
     pub fn as_str(&self) -> &'static str {
         match self {
             TargetTool::Gh => "gh",
+            TargetTool::Glab => "glab",
             TargetTool::Curl => "curl",
             TargetTool::Wget => "wget",
             TargetTool::Unknown => "unknown",
@@ -29,6 +31,7 @@ impl TargetTool {
     fn from_name(name: &str) -> Self {
         match name {
             "gh" => TargetTool::Gh,
+            "glab" => TargetTool::Glab,
             "curl" => TargetTool::Curl,
             "wget" => TargetTool::Wget,
             _ => TargetTool::Unknown,
@@ -41,6 +44,9 @@ impl TargetTool {
 pub enum JsonProfile {
     /// Strips GitHub REST/GraphQL boilerplate (`*_url`, `node_id`, etc.) and cleans `"body"` Markdown.
     GitHub,
+    /// Strips GitLab REST/GraphQL boilerplate (`avatar_url`, `gravatar_id`, `_links`, empty `time_stats`)
+    /// and cleans `"description"` and `"body"` Markdown.
+    GitLab,
     /// Prunes empty values and collapses repeated spaces in strings.
     Generic,
 }
@@ -67,7 +73,7 @@ pub fn parse_invocation(argv: &[String]) -> Option<(TargetTool, Vec<String>)> {
     let bin_name = raw_name.strip_suffix(".exe").unwrap_or(raw_name);
 
     match TargetTool::from_name(bin_name) {
-        TargetTool::Gh | TargetTool::Curl | TargetTool::Wget => {
+        TargetTool::Gh | TargetTool::Glab | TargetTool::Curl | TargetTool::Wget => {
             Some((TargetTool::from_name(bin_name), argv[1..].to_vec()))
         }
         TargetTool::Unknown => {
@@ -110,6 +116,17 @@ pub fn should_bypass(tool: TargetTool, args: &[String]) -> bool {
                 }
             }
             !is_gh_allowlisted(args)
+        }
+        TargetTool::Glab => {
+            for arg in args {
+                if matches!(
+                    arg.as_str(),
+                    "--web" | "-w" | "--help" | "-h" | "--version" | "-v"
+                ) {
+                    return true;
+                }
+            }
+            !is_glab_allowlisted(args)
         }
         TargetTool::Curl => args.iter().any(|arg| {
             if matches!(
@@ -191,6 +208,66 @@ pub(crate) fn gh_positional_subcommands(args: &[String]) -> (&str, &str) {
     (first, second)
 }
 
+/// Returns true when the `glab` subcommand is on `tkr`'s compaction allowlist.
+fn is_glab_allowlisted(args: &[String]) -> bool {
+    let (cmd, sub) = glab_positional_subcommands(args);
+    matches!(
+        (cmd, sub),
+        ("api", _)
+            | ("mr", "view" | "diff" | "list" | "note")
+            | ("issue", "view" | "list" | "note")
+            | ("ci", "trace" | "list" | "status")
+            | ("release", "view" | "list")
+            | ("repo", "view")
+    )
+}
+
+/// Extracts the first two positional subcommands from `glab` arguments,
+/// skipping flags and known flag-value pairs like `-R owner/repo` or `-F json`.
+fn glab_positional_subcommands(args: &[String]) -> (&str, &str) {
+    let mut first = "";
+    let mut second = "";
+    let mut skip_next = false;
+    for arg in args {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if arg.starts_with('-') {
+            if matches!(
+                arg.as_str(),
+                "-R" | "--repo"
+                    | "-g"
+                    | "--group"
+                    | "-X"
+                    | "--method"
+                    | "-F"
+                    | "--field"
+                    | "--output"
+                    | "--output-format"
+                    | "-H"
+                    | "--header"
+                    | "-b"
+                    | "--branch"
+                    | "-p"
+                    | "--pipeline-id"
+                    | "-P"
+                    | "--per-page"
+            ) {
+                skip_next = true;
+            }
+            continue;
+        }
+        if first.is_empty() {
+            first = arg.as_str();
+        } else {
+            second = arg.as_str();
+            break;
+        }
+    }
+    (first, second)
+}
+
 /// Returns true when the `gh` subcommand is on `tkr`'s compaction allowlist.
 fn is_gh_allowlisted(args: &[String]) -> bool {
     let (cmd, sub) = gh_positional_subcommands(args);
@@ -246,6 +323,36 @@ pub fn select_pipeline(tool: TargetTool, args: &[String], payload: &[u8]) -> Pip
                     | ("issue", "view" | "comment")
                     | ("release" | "repo", "view")
             ) {
+                return Pipeline::Markdown;
+            }
+            Pipeline::Passthrough
+        }
+        TargetTool::Glab => {
+            let (cmd, sub) = glab_positional_subcommands(args);
+            let has_json_flag = args.windows(2).any(|w| {
+                matches!(
+                    (w[0].as_str(), w[1].as_str()),
+                    ("-F" | "--output" | "--output-format", "json")
+                )
+            }) || args.iter().any(|a| {
+                matches!(
+                    a.as_str(),
+                    "--output=json" | "--output-format=json" | "-Fjson"
+                )
+            });
+            if cmd == "api" || has_json_flag {
+                return Pipeline::Json(JsonProfile::GitLab);
+            }
+            if cmd == "mr" && sub == "diff" {
+                return Pipeline::Diff;
+            }
+            if matches!((cmd, sub), ("mr" | "issue" | "ci" | "release", "list")) {
+                return Pipeline::List;
+            }
+            if cmd == "ci" && sub == "trace" {
+                return Pipeline::Logs;
+            }
+            if matches!((cmd, sub), ("mr" | "issue" | "release" | "repo", "view")) {
                 return Pipeline::Markdown;
             }
             Pipeline::Passthrough

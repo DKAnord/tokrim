@@ -758,7 +758,7 @@ fn cli_supports_version_help_and_completions() {
     let help = Command::new(tkr_bin).arg("--help").output().unwrap();
     assert!(help.status.success());
     let help_out = String::from_utf8_lossy(&help.stdout);
-    assert!(help_out.contains("Usage:") && help_out.contains("tkr <gh|curl|wget>"));
+    assert!(help_out.contains("Usage:") && help_out.contains("tkr <gh|glab|curl|wget>"));
 
     let comp = Command::new(tkr_bin)
         .args(["completions", "bash"])
@@ -1342,4 +1342,131 @@ fn cli_pipe_handles_oversized_json_and_keeps_valid_stdout() {
     assert!(stderr.contains("| raw: "));
 
     let _ = fs::remove_dir_all(&tmp_spill);
+}
+
+#[test]
+fn router_and_hook_support_glab_allowlist_and_bypass_rules() {
+    use tokrim::hook::rewrite_command;
+
+    assert_eq!(
+        parse_invocation(&s(&["tkr", "glab", "mr", "view", "42"])),
+        Some((TargetTool::Glab, s(&["mr", "view", "42"])))
+    );
+    assert_eq!(
+        parse_invocation(&s(&["glab", "ci", "trace", "100"])),
+        Some((TargetTool::Glab, s(&["ci", "trace", "100"])))
+    );
+
+    // Interactive TUI, auth, and --web stay bypassed
+    assert!(should_bypass(TargetTool::Glab, &s(&["auth", "status"])));
+    assert!(should_bypass(TargetTool::Glab, &s(&["ci", "view"])));
+    assert!(should_bypass(
+        TargetTool::Glab,
+        &s(&["mr", "view", "42", "--web"])
+    ));
+
+    // Allowlisted subcommands are compacted
+    assert!(!should_bypass(
+        TargetTool::Glab,
+        &s(&["-R", "group/proj", "mr", "diff", "42"])
+    ));
+    assert!(!should_bypass(
+        TargetTool::Glab,
+        &s(&["api", "projects/1/merge_requests"])
+    ));
+
+    assert_eq!(
+        select_pipeline(
+            TargetTool::Glab,
+            &s(&["api", "projects/1/merge_requests"]),
+            b"[]"
+        ),
+        Pipeline::Json(JsonProfile::GitLab)
+    );
+    assert_eq!(
+        select_pipeline(
+            TargetTool::Glab,
+            &s(&["mr", "view", "42", "-F", "json"]),
+            b"{}"
+        ),
+        Pipeline::Json(JsonProfile::GitLab)
+    );
+    assert_eq!(
+        select_pipeline(TargetTool::Glab, &s(&["mr", "diff", "42"]), b"diff --git"),
+        Pipeline::Diff
+    );
+    assert_eq!(
+        select_pipeline(TargetTool::Glab, &s(&["mr", "list"]), b"1\tfeat\n"),
+        Pipeline::List
+    );
+    assert_eq!(
+        select_pipeline(TargetTool::Glab, &s(&["ci", "trace", "100"]), b"log line"),
+        Pipeline::Logs
+    );
+    assert_eq!(
+        select_pipeline(TargetTool::Glab, &s(&["mr", "view", "42"]), b"# MR"),
+        Pipeline::Markdown
+    );
+
+    assert_eq!(
+        rewrite_command("glab mr view 42").as_deref(),
+        Some("tkr glab mr view 42")
+    );
+    assert_eq!(rewrite_command("glab ci view"), None);
+}
+
+#[test]
+fn json_gitlab_compacts_description_and_strips_boilerplate() {
+    use serde_json::{Value, json};
+
+    let raw = serde_json::to_vec(&json!({
+        "iid": 4562,
+        "title": "fix: artifact auth",
+        "source_branch": "fix/auth",
+        "target_branch": "main",
+        "web_url": "https://gitlab.com/gitlab-org/cli/-/merge_requests/4562",
+        "description": "<!-- bot-meta -->\n<details>\n<summary>Details</summary>\nFixed token refresh.\n</details>\n",
+        "author": {
+            "id": 99,
+            "username": "dev",
+            "avatar_url": "https://secure.gravatar.com/avatar/abc",
+            "gravatar_id": "abc"
+        },
+        "_links": {
+            "self": "https://gitlab.com/api/v4/projects/1/merge_requests/4562"
+        },
+        "time_stats": {
+            "time_estimate": 0,
+            "total_time_spent": 0,
+            "human_time_estimate": null,
+            "human_total_time_spent": null
+        }
+    }))
+    .unwrap();
+
+    let ctx = TransformContext {
+        tool: "glab",
+        args: &s(&["api", "projects/1/merge_requests/4562"]),
+    };
+    let res = JsonTransformer {
+        profile: JsonProfile::GitLab,
+    }
+    .transform(&raw, &ctx);
+    assert!(res.compacted);
+
+    let parsed: Value = serde_json::from_slice(&res.output).unwrap();
+    assert!(parsed.get("_links").is_none());
+    assert!(parsed.get("time_stats").is_none());
+    assert!(parsed["author"].get("avatar_url").is_none());
+    assert!(parsed["author"].get("gravatar_id").is_none());
+    assert_eq!(parsed["iid"], 4562);
+    assert_eq!(parsed["source_branch"], "fix/auth");
+    assert_eq!(
+        parsed["web_url"],
+        "https://gitlab.com/gitlab-org/cli/-/merge_requests/4562"
+    );
+    let desc = parsed["description"].as_str().unwrap();
+    assert!(!desc.contains("<!-- bot-meta -->"));
+    assert!(desc.contains("### Details"));
+    assert!(desc.contains("Fixed token refresh."));
 }

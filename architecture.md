@@ -5,8 +5,9 @@
 `tokrim` (`tkr`) is a rule-based CLI output compactor written in Rust. It runs locally at the process boundary (no LLM calls, no daemon) for noisy AI coding agent workflows:
 
 1. **GitHub CLI (`gh`)**: `api`, `pr view/comment/diff/list/checks`, `issue view/comment/list`, `run view/list`, `release view/list`, `repo view`, `search issues/prs/code/repos`, and `--json` outputs.
-2. **HTTP fetches (`curl` & `wget`)**: HTML web pages, docs, and JSON APIs (`wget` when writing to stdout via `-O-` / `-qO-`).
-3. **Script pipes (`tkr pipe`)**: Auto-detects (or takes explicit flags for) JSON, HTML, diffs, CI logs, lists, or Markdown from `stdin`.
+2. **GitLab CLI (`glab`)**: `api`, `mr view/diff/list/note`, `issue view/list/note`, `ci trace/list/status`, `release view/list`, `repo view`, and `-F json` / `--output json` outputs.
+3. **HTTP fetches (`curl` & `wget`)**: HTML web pages, docs, and JSON APIs (`wget` when writing to stdout via `-O-` / `-qO-`).
+4. **Script pipes (`tkr pipe`)**: Auto-detects (or takes explicit flags for) JSON, HTML, diffs, CI logs, lists, or Markdown from `stdin`.
 
 `tkr` preserves exit codes, signals, `stdin`, `stderr`, code blocks, and valid JSON on `stdout`, while writing large raw outputs to private `.raw` files on disk for `grep`/`head` recovery.
 
@@ -73,6 +74,11 @@ src/
 | `gh` | `pr/issue/run/release list`, `pr checks`, `search ...` | — | `List` |
 | `gh` | `run view` with `--log` / `--log-failed` | — | `Logs` |
 | `gh` | `pr/issue view\|comment`, `release/repo view` | — | `Markdown` |
+| `glab` | `api`, or `-F json` / `--output json` | — | `Json(JsonProfile::GitLab)` |
+| `glab` | `mr diff` | — | `Diff` |
+| `glab` | `mr/issue/ci/release list` | — | `List` |
+| `glab` | `ci trace` | — | `Logs` |
+| `glab` | `mr/issue/release/repo view` | — | `Markdown` |
 | `curl` / `wget` | HTTP fetch (strips `HTTP/...` headers if `curl -i`) | Starts with `{` or `[` | `Json(JsonProfile::Generic)` |
 | `curl` / `wget` | HTTP fetch | Contains `<!doctype`, `<html`, `<head`, `<body`, `<main`, `<article`, `<div` | `Html` |
 | Any | Non-UTF8 or unrecognized | — | `Passthrough` |

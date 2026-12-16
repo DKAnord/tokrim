@@ -99,7 +99,7 @@ dependencies = [
 
 [[package]]
 name = "tokrim"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "fastrand",
  "libc",

@@ -118,6 +118,7 @@ pub fn rewrite_command(cmd: &str) -> Option<String> {
 
     let tool = match tool_str {
         "gh" => TargetTool::Gh,
+        "glab" => TargetTool::Glab,
         "curl" => TargetTool::Curl,
         "wget" => TargetTool::Wget,
         _ => return None,
