@@ -127,6 +127,12 @@ fn compact_value(val: &mut Value, profile: JsonProfile) {
                 {
                     *s = markdown::compact(s);
                 }
+                if profile == JsonProfile::GitHub
+                    && (key == "base" || key == "head")
+                    && let Value::Object(ref mut branch_map) = child
+                {
+                    compact_embedded_repo(branch_map);
+                }
                 compact_value(&mut child, profile);
                 if !is_empty_value(&child) {
                     map.insert(key, child);
@@ -158,9 +164,26 @@ fn is_empty_value(v: &Value) -> bool {
     }
 }
 
-/// Returns true for GitHub API metadata keys (`node_id`, `avatar_url`, and secondary `*_url` fields).
+/// Trims the duplicated full `repo` object inside a GitHub PR's `base` or `head`
+/// down to essential repository identity fields (`id`, `full_name`, `html_url`,
+/// `private`, `fork`, `default_branch`).
+fn compact_embedded_repo(branch_map: &mut serde_json::Map<String, Value>) {
+    if let Some(Value::Object(repo_map)) = branch_map.get_mut("repo") {
+        let old = std::mem::take(repo_map);
+        for (k, v) in old {
+            if matches!(
+                k.as_str(),
+                "id" | "full_name" | "html_url" | "private" | "fork" | "default_branch"
+            ) {
+                repo_map.insert(k, v);
+            }
+        }
+    }
+}
+
+/// Returns true for GitHub API metadata keys (`node_id`, `avatar_url`, `_links`, and secondary `*_url` fields).
 fn is_github_noise_key(key: &str) -> bool {
-    if matches!(key, "node_id" | "gravatar_id" | "avatar_url") {
+    if matches!(key, "node_id" | "gravatar_id" | "avatar_url" | "_links") {
         return true;
     }
     // GitHub REST APIs attach 30+ template URLs (`followers_url`, `statuses_url`, etc.) per object;

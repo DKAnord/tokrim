@@ -1209,3 +1209,137 @@ fn router_and_diff_handle_expanded_gh_subcommands_and_generated_files() {
     assert!(out.contains("[tkr: omitted generated diff dist/app.min.js (2 lines)]"));
     assert!(out.contains("+pub fn ok() {}"));
 }
+
+#[test]
+fn pr_checks_summarizes_passing_and_preserves_failing_with_urls() {
+    use tokrim::transformer::list::ListTransformer;
+
+    let all_green = "\
+Analyze (actions)\tpass\t40s\thttps://github.com/org/repo/actions/runs/1/job/10\t\n\
+Lint\tpass\t12s\thttps://github.com/org/repo/actions/runs/1/job/11\t\n\
+CodeRabbit\tskipping\t0\thttps://app.coderabbit.ai/pr/1\t\n";
+    let ctx = TransformContext {
+        tool: "gh",
+        args: &s(&["-R", "org/repo", "pr", "checks", "2356"]),
+    };
+    let green_res = ListTransformer.transform(all_green.as_bytes(), &ctx);
+    let green_out = String::from_utf8(green_res.output).unwrap();
+    assert!(green_res.compacted);
+    assert_eq!(green_out, "Checks: 2 passed, 1 skipped\n");
+
+    let mixed = "\
+Analyze (actions)\tpass\t40s\thttps://github.com/org/repo/actions/runs/1/job/10\t\n\
+Unit tests (ubuntu)\tfail\t1m12s\thttps://github.com/org/repo/actions/runs/2/job/20\t\n\
+Acceptance tests (py)\tpending\t0\thttps://github.com/org/repo/actions/runs/2/job/21\t\n\
+CodeRabbit\tskipping\t0\thttps://app.coderabbit.ai/pr/1\t\n";
+    let mixed_res = ListTransformer.transform(mixed.as_bytes(), &ctx);
+    let mixed_out = String::from_utf8(mixed_res.output).unwrap();
+    assert!(mixed_out.contains(
+        "Unit tests (ubuntu) | fail | 1m12s | https://github.com/org/repo/actions/runs/2/job/20"
+    ));
+    assert!(mixed_out.contains(
+        "Acceptance tests (py) | pending | 0 | https://github.com/org/repo/actions/runs/2/job/21"
+    ));
+    assert!(!mixed_out.contains("job/10"));
+    assert!(mixed_out.ends_with("Checks: 1 passed, 1 skipped, 2 attention\n"));
+}
+
+#[test]
+fn json_github_strips_links_and_compacts_embedded_pr_repos() {
+    use serde_json::{Value, json};
+
+    let raw = serde_json::to_vec(&json!({
+        "number": 2356,
+        "title": "fix: handle edge case",
+        "html_url": "https://github.com/org/repo/pull/2356",
+        "_links": {
+            "self": {"href": "https://api.github.com/repos/org/repo/pulls/2356"},
+            "html": {"href": "https://github.com/org/repo/pull/2356"}
+        },
+        "base": {
+            "ref": "main",
+            "sha": "abc123",
+            "repo": {
+                "id": 1,
+                "full_name": "org/repo",
+                "html_url": "https://github.com/org/repo",
+                "default_branch": "main",
+                "description": "Long duplicated repo description",
+                "topics": ["rust", "cli"],
+                "license": {"key": "mit", "name": "MIT License"}
+            }
+        },
+        "head": {
+            "ref": "fix/edge-case",
+            "sha": "def456",
+            "repo": {
+                "id": 2,
+                "full_name": "fork/repo",
+                "html_url": "https://github.com/fork/repo",
+                "fork": true,
+                "description": "Long duplicated fork description",
+                "topics": ["rust", "cli"]
+            }
+        }
+    }))
+    .unwrap();
+
+    let ctx = TransformContext {
+        tool: "gh",
+        args: &s(&["api", "repos/org/repo/pulls/2356"]),
+    };
+    let res = JsonTransformer {
+        profile: JsonProfile::GitHub,
+    }
+    .transform(&raw, &ctx);
+    assert!(res.compacted);
+
+    let parsed: Value = serde_json::from_slice(&res.output).unwrap();
+    assert!(parsed.get("_links").is_none());
+    assert_eq!(parsed["base"]["ref"], "main");
+    assert_eq!(parsed["base"]["repo"]["full_name"], "org/repo");
+    assert!(parsed["base"]["repo"].get("topics").is_none());
+    assert!(parsed["base"]["repo"].get("license").is_none());
+    assert_eq!(parsed["head"]["repo"]["full_name"], "fork/repo");
+    assert_eq!(parsed["head"]["repo"]["fork"], true);
+    assert!(parsed["head"]["repo"].get("description").is_none());
+}
+
+#[test]
+fn cli_pipe_handles_oversized_json_and_keeps_valid_stdout() {
+    use serde_json::{Value, json};
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let items: Vec<Value> = (0..800)
+        .map(|i| json!({"id": i, "name": format!("release-0.1.{}", i), "notes": "changelog entry"}))
+        .collect();
+    let payload = serde_json::to_vec(&json!({"crate": "tokrim", "versions": items})).unwrap();
+    assert!(payload.len() > 32_768);
+
+    let tmp_spill = std::env::temp_dir().join(format!("tokrim-pipe-json-{}", fastrand::u64(..)));
+    let bin = env!("CARGO_BIN_EXE_tkr");
+    let mut child = Command::new(bin)
+        .args(["pipe", "--json"])
+        .env("TOKRIM_SPILL_DIR", &tmp_spill)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn tkr pipe --json");
+    child.stdin.take().unwrap().write_all(&payload).unwrap();
+    let out = child.wait_with_output().unwrap();
+
+    assert!(out.status.success());
+    assert!(out.stdout.len() <= 32_768);
+    let parsed: Value = serde_json::from_slice(&out.stdout).expect("stdout must stay valid JSON");
+    assert_eq!(parsed["crate"], "tokrim");
+    assert_eq!(parsed["_tkr_truncated"], json!(true));
+    assert!(parsed["versions"].as_array().unwrap().len() < 800);
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("[tkr: compacted "));
+    assert!(stderr.contains("| raw: "));
+
+    let _ = fs::remove_dir_all(&tmp_spill);
+}

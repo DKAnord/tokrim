@@ -163,7 +163,7 @@ pub fn should_bypass(tool: TargetTool, args: &[String]) -> bool {
 
 /// Extracts the first two positional subcommands from `gh` arguments (e.g. `("pr", "view")`),
 /// skipping flags and known flag-value pairs like `-R owner/repo`.
-fn gh_positional_subcommands(args: &[String]) -> (&str, &str) {
+pub(crate) fn gh_positional_subcommands(args: &[String]) -> (&str, &str) {
     let mut first = "";
     let mut second = "";
     let mut skip_next = false;
