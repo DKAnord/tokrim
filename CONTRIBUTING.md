@@ -1,0 +1,72 @@
+# Contributing to `tokrim` (`tkr`)
+
+Thanks for helping improve `tkr`. This guide covers local setup, where things live, and how to open a pull request.
+
+For a deeper look at how `tkr` routes, cleans, and spills output, read [architecture.md](./architecture.md).
+
+---
+
+## 1. Local Setup
+
+You need a recent stable Rust toolchain (`edition = "2024"`):
+
+```bash
+git clone https://github.com/devxdh/tokrim.git
+cd tokrim
+cargo test --locked
+```
+
+Build a release binary at `target/release/tkr`:
+
+```bash
+cargo build --release --locked
+```
+
+---
+
+## 2. Codebase Map
+
+| Path | Responsibility |
+| :--- | :--- |
+| `src/main.rs` | CLI entrypoint, built-in subcommands, `run_pipe`, `run_proxy` |
+| `src/runner.rs` | `$PATH` lookup for `gh`/`curl`/`wget`, `fstat` redirect check, 32 MB streaming capture |
+| `src/router.rs` | Allowlist routing (`gh`, `curl`, `wget`), `tkr pipe` content sniffer |
+| `src/transformer.rs` | `Transformer` trait, `TransformContext`, `TransformResult`, shared line helper |
+| `src/transformer/markdown.rs` | GitHub PR/issue/release Markdown cleaner (keeps fenced code blocks intact) |
+| `src/transformer/logs.rs` | CI log cleaner (ANSI/timestamp/`##[group]` stripping, step headers, duplicate collapse) |
+| `src/transformer/json.rs` | Structural JSON cleaner and >32 KB array cap (`cap_json_value`) |
+| `src/transformer/html.rs` | Single-pass HTML-to-Markdown cleaner (`<main>`/`<article>`, tables, code langs, SPA fallback) |
+| `src/transformer/diff.rs` | `gh pr diff` lockfile and generated-bundle omission |
+| `src/transformer/list.rs` | `gh pr/issue/run/release list`, `pr checks`, and `search` table compaction |
+| `src/spill.rs` | Private `.raw` spill persistence (`0700`/`0600`), 24h TTL cleanup, Tier-2 error capping |
+| `src/stats.rs` | Append-only `stats.tsv` tracker (`tkr stats`) |
+| `src/init.rs` & `src/hook.rs` | `tkr init`, `tkr doctor`, and `PreToolUse` command rewriting |
+| `src/completions.rs` | Static `bash`, `zsh`, `fish`, and `powershell` completion scripts |
+| `tests/tokrim_tests.rs` | Offline unit/fixture tests + `#[ignore]` live network tests |
+
+---
+
+## 3. Core Invariants
+
+1. **Valid JSON on `stdout`**: `Pipeline::Json` always emits valid JSON to `stdout`; any `[tkr: compacted ... | raw: ...]` pointer goes to `stderr`.
+2. **UTF-8 safety**: Never increment a byte index by `+ 1` across arbitrary text and slice `&str`. Use `memchr` for ASCII delimiters or `is_char_boundary`.
+3. **Code block protection**: Fenced code blocks (` ``` ` / `~~~`) and `<pre><code>` contents keep their formatting.
+4. **Cross-platform builds**: Keep `libc` and `std::os::unix::*` gated behind `#[cfg(unix)]` with `#[cfg(not(unix))]` fallbacks so Windows and macOS build cleanly.
+5. **No fake CLI mock scripts in tests**: Test offline logic directly against fixtures in `tests/fixtures/`, and put live network tests behind `#[ignore = "requires live gh auth and network"]`.
+
+---
+
+## 4. Pull Request Workflow
+
+1. **Branch from `main`** (e.g., `fix/html-entity-decode`, `feat/gh-search-json`, `docs/readme-update`).
+2. **Use Conventional Commits** for commit messages and PR titles (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`, `ci:`).
+3. **Add a regression test** in `tests/tokrim_tests.rs` for any bug fix or new compaction rule.
+4. **Update `Cargo.lock`** in the same commit if `Cargo.toml` changes (CI runs with `--locked`).
+5. **Run all CI checks before pushing**:
+   ```bash
+   cargo fmt --all -- --check
+   cargo clippy --all-targets --locked -- -D warnings
+   RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked
+   cargo test --locked
+   ```
+   *(If your machine has a custom `~/.config/rustfmt/rustfmt.toml`, verify formatting with `HOME=/tmp RUSTUP_HOME=$HOME/.rustup CARGO_HOME=$HOME/.cargo cargo fmt --all -- --check`.)*

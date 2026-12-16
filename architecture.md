@@ -1,13 +1,14 @@
-# `tokrim` (`tkr`) Architecture Specification
+# `tokrim` (`tkr`) Architecture
 
-## 1. Scope & Goals
+## 1. Scope & Design
 
-`tokrim` (`tkr`) is a rule-based CLI output compactor written in Rust (no LLM calls). For v0.1, it targets two noisy agent workflows:
+`tokrim` (`tkr`) is a rule-based CLI output compactor written in Rust. It runs locally at the process boundary (no LLM calls, no daemon) for noisy AI coding agent workflows:
 
-1. **GitHub CLI (`gh`)**: `pr view`, `issue view`, `run view --log*`, `api`, and `--json` outputs.
-2. **HTTP Web Searches & Fetches (`curl`)**: HTML web pages, search engine results, and JSON search API responses.
+1. **GitHub CLI (`gh`)**: `api`, `pr view/comment/diff/list/checks`, `issue view/comment/list`, `run view/list`, `release view/list`, `repo view`, `search issues/prs/code/repos`, and `--json` outputs.
+2. **HTTP fetches (`curl` & `wget`)**: HTML web pages, docs, and JSON APIs (`wget` when writing to stdout via `-O-` / `-qO-`).
+3. **Script pipes (`tkr pipe`)**: Auto-detects (or takes explicit flags for) JSON, HTML, diffs, CI logs, lists, or Markdown from `stdin`.
 
-Compaction runs at the shell/process boundary, preserving exit codes, `stderr`, and code blocks, while saving large raw outputs to a user-isolated temporary file for local lookup.
+`tkr` preserves exit codes, signals, `stdin`, `stderr`, code blocks, and valid JSON on `stdout`, while writing large raw outputs to private `.raw` files on disk for `grep`/`head` recovery.
 
 ---
 
@@ -15,146 +16,82 @@ Compaction runs at the shell/process boundary, preserving exit codes, `stderr`, 
 
 ### 2.1 Invocation Modes
 
-`dens` supports two equivalent invocation patterns:
+- **Explicit wrapper mode**: `tkr gh <args...>`, `tkr curl <args...>`, `tkr wget <args...>`.
+- **PATH-shim / Symlink mode**: `tkr` symlinked as `gh`, `curl`, or `wget` earlier in `$PATH`. `runner::find_upstream_binary` scans `$PATH`, checks executable bits (`0o111` on Unix), canonicalizes candidates, and skips `current_exe()` so it never loops on itself.
+- **Built-in commands**: `tkr pipe`, `tkr init`, `tkr doctor`, `tkr hook`, `tkr stats`, `tkr completions`.
 
-- **PATH-shim / Symlink mode**: `dens` is symlinked as `gh` or `curl` earlier in `$PATH`. `argv[0]` identifies the target binary (`gh`, `curl`). [`find_upstream_binary`](file:///home/dev/projects/dens/src/runner.rs#L13-L31) locates the real binary in `$PATH` by canonicalizing candidates and skipping `current_exe()`.
-- **Explicit wrapper mode**: `dens gh <args...>` or `dens curl <args...>`.
+### 2.2 Bypass & Passthrough Rules (`src/router.rs`, `src/runner.rs`)
 
-### 2.2 Bypass & Passthrough Rules
+`tkr` passes the upstream command through untouched (inheriting `stdin`/`stdout`/`stderr`) when:
 
-To remain transparent and safe, `dens` **bypasses compaction** (executing the upstream binary with inherited `stdin`/`stdout`/`stderr` or passing bytes untouched) when:
-
-- `DENS_BYPASS=1` is set in the environment.
-- `stdout` is redirected to a regular file (`libc::fstat(STDOUT_FILENO)` indicates `S_ISREG`) — prevents corrupting `curl url > page.html` or `gh api ... > data.json`.
-  - _Note on Pipes_: AI agent tool runners capture `stdout` via pipes (`S_ISFIFO`). Therefore, `dens` **compacts on pipes by default** unless `DENS_BYPASS_PIPES=1` is set, or command flags indicate machine/binary output.
-- **Tool-specific bypass flags**:
-  - `gh`: `--jq`, `--template`, `-q`, `-t`, `auth`, `config`, `completion`, `browse`, `ssh-key`.
-  - `curl`: `-o`, `--output`, `-O`, `--remote-name`, `-I`, `--head`, `-T`, `--upload-file`, `--version`, `--help`.
-- **Binary / Non-UTF8 output**: If `std::str::from_utf8(&stdout)` fails, `dens` writes the raw bytes untouched.
+- `TOKRIM_BYPASS=1` is set.
+- `stdout` is redirected to a regular file (`libc::fstat` `S_ISREG` on Unix), so `tkr curl ... > page.html` writes raw bytes.
+- Upstream output exceeds `MAX_CAPTURE_BYTES` (`32 MB`), at which point `runner::execute_and_capture` flushes the buffered prefix and streams the rest directly.
+- Non-UTF8 binary payloads are returned.
+- **Tool-specific bypasses**:
+  - `gh`: non-allowlisted subcommands (`auth`, `pr checkout`, `repo clone`, etc.) or formatting/browser flags (`--jq`, `-q`, `--template`, `-t`, `--web`, `-w`, `--help`, `-V`).
+  - `curl`: file-output/head/upload flags (`-o`, `-O`, `-I`, `-T`, `-w`, `--help`, `-V`, including bundled short flags like `-sI`).
+  - `wget`: any invocation not writing to stdout (`-O-`, `-qO-`, `-O -`, `--output-document=-`) or `--spider` / `--help` / `-V`.
 
 ### 2.3 Stream & Exit Code Semantics
 
-- `stdin`: `Stdio::inherit()` (preserves interactive or piped input).
-- `stderr`: Captured and forwarded verbatim to `stderr` (never compacted).
-- `stdout`: Captured into `Vec<u8>` -> routed through `transformer` -> compacted bytes written to `stdout` (with optional spill pointer appended).
-- **Exit status**: Propagated verbatim (`status.code()`, or `128 + signal` on Unix signal termination).
+- `stdin` and `stderr` are inherited directly.
+- `stdout` is captured up to 32 MB, routed through the selected `Transformer`, optionally spilled/capped by `spill::maybe_spill`, and written to `stdout`.
+- Upstream exit status is preserved (`status.code()`, or `128 + signal` on Unix).
 
 ---
 
-## 3. Module Architecture
-
-Building on the existing crate layout in [src/lib.rs](file:///home/dev/projects/dens/src/lib.rs):
+## 3. Module Map (`src/`)
 
 ```text
 src/
-├── main.rs                 # Entrypoint, argv[0]/subcommand dispatch, bypass checks, exit code
-├── lib.rs                  # Public module exports
-├── runner.rs               # Upstream binary resolution & process execution (existing)
-├── router.rs               # Classifies (tool, args, payload) -> ContentKind
-├── spill.rs                # User-isolated raw log persistence & recovery pointer formatting
+├── lib.rs                  # Library crate root exposing all modules
+├── main.rs                 # CLI entrypoint, subcommand dispatch, run_pipe, run_proxy, apply_pipeline
+├── runner.rs               # $PATH binary resolution, fstat check, 32 MB streaming capture
+├── router.rs               # Allowlist routing (gh/curl/wget) and tkr pipe payload sniffer
+├── spill.rs                # 0700/0600 .raw persistence, 24h TTL pruning, Tier-2 error capping
+├── stats.rs                # Append-only savings log (stats.tsv) and tkr stats summary
+├── init.rs                 # tkr init (global & --project rules, --hook, --code-mode) and tkr doctor
+├── hook.rs                 # tkr hook <antigravity|claude> PreToolUse command rewriting
+├── completions.rs          # Static bash/zsh/fish/powershell completion scripts
+├── transformer.rs          # Transformer trait, TransformContext, TransformResult, shared helpers
 └── transformer/
-    ├── mod.rs              # Transformer trait, TransformContext, CompactionStats
-    ├── markdown.rs         # GitHub PR/Issue Markdown compactor
-    ├── logs.rs             # CI / `gh run view --log` compactor
-    ├── json.rs             # Structural JSON compactor (`gh api`, `--json`, search APIs)
-    └── html.rs             # HTML-to-Markdown/text compactor (HTTP web searches & fetches)
+    ├── markdown.rs         # GitHub PR/issue/release Markdown cleaner
+    ├── logs.rs             # CI / gh run view --log cleaner
+    ├── json.rs             # Structural JSON cleaner + >32 KB array cap
+    ├── html.rs             # Single-pass HTML-to-Markdown cleaner
+    ├── diff.rs             # gh pr diff lockfile & generated-bundle omission
+    └── list.rs             # Tabular gh list / checks / search compactor
 ```
 
 ### 3.1 Routing (`src/router.rs`)
 
-The router inspects `(TargetTool, args, &stdout)` to pick the pipeline:
-
-| Tool   | Args / Heuristic                                       | Payload Sniff                                  | Pipeline                     |
-| :----- | :----------------------------------------------------- | :--------------------------------------------- | :--------------------------- |
-| `gh`   | `api`, or `--json` flag                                | Starts with `{` or `[`                         | `Json(JsonProfile::GitHub)`  |
-| `gh`   | `run view` with `--log` / `--log-failed`               | Plain text / ANSI                              | `Logs`                       |
-| `gh`   | `pr view`, `issue view`, `pr comment`, `issue comment` | Markdown / HTML                                | `Markdown`                   |
-| `curl` | HTTP fetch / search API                                | Starts with `{` or `[`                         | `Json(JsonProfile::Generic)` |
-| `curl` | HTTP fetch / web search                                | Contains `<!doctype`, `<html`, `<body`, `<div` | `Html`                       |
-| Any    | Fallback / unrecognized                                | Valid UTF-8                                    | `Passthrough`                |
-
-_(If `curl -i` / `--include` is used, `router` / `html` / `json` splits HTTP response headers from the body at `\r\n\r\n`, keeping status + key headers compact and transforming the body.)_
+| Tool | Args / Heuristic | Payload Check | Pipeline |
+| :--- | :--- | :--- | :--- |
+| `gh` | `api`, or `--json` | — | `Json(JsonProfile::GitHub)` |
+| `gh` | `pr diff` | — | `Diff` |
+| `gh` | `pr/issue/run/release list`, `pr checks`, `search ...` | — | `List` |
+| `gh` | `run view` with `--log` / `--log-failed` | — | `Logs` |
+| `gh` | `pr/issue view\|comment`, `release/repo view` | — | `Markdown` |
+| `curl` / `wget` | HTTP fetch (strips `HTTP/...` headers if `curl -i`) | Starts with `{` or `[` | `Json(JsonProfile::Generic)` |
+| `curl` / `wget` | HTTP fetch | Contains `<!doctype`, `<html`, `<head`, `<body`, `<main`, `<article`, `<div` | `Html` |
+| Any | Non-UTF8 or unrecognized | — | `Passthrough` |
 
 ---
 
 ## 4. Transformer Pipelines (`src/transformer/`)
 
-All transformers implement a shared trait:
-
-```rust
-pub struct TransformContext<'a> {
-    pub tool: &'a str,
-    pub args: &'a [String],
-}
-
-pub struct TransformResult {
-    pub output: Vec<u8>,
-    pub compacted: bool,
-}
-
-pub trait Transformer {
-    fn transform(&self, input: &[u8], ctx: &TransformContext) -> TransformResult;
-}
-```
-
-### 4.1 `markdown.rs` — GitHub PR & Issue Compactor
-
-Designed around a **single-pass fenced-code-block-aware scanner** (`memchr` + `aho-corasick`) so code blocks (` ``` ` / `~~~ `) are **never** modified:
-
-1. **Strip inline binary/visual assets**: Remove `data:image/...;base64,...` URIs and inline `<svg>...</svg>` blocks.
-2. **Strip bot telemetry & noise**: Remove HTML comments (`<!-- ... -->`), badge-only markdown/HTML image links (`[![...](https://img.shields.io/...)](...)`), and empty HTML table scaffolding.
-3. **Unfold collapsible blocks**: Convert `<details><summary>Title</summary>Body</details>` into clean Markdown (`### Title\nBody`) so hidden review findings and stack traces remain visible.
-4. **Normalize whitespace**: Collapse `\n{3,}` to `\n\n` and trim trailing spaces.
-
-### 4.2 `logs.rs` — CI Log Compactor
-
-1. **Strip ANSI escape sequences** (`\x1b[...m`) and carriage-return progress overwrites (`\r`).
-2. **Strip repetitive prefixes**: Remove ISO-8601 timestamps (`YYYY-MM-DDTHH:MM:SS.nnnnnnnZ `) and redundant job/step prefixes on consecutive lines.
-3. **Deduplicate consecutive noise**: Collapse repeated identical lines or progress lines (e.g. `Downloading... (x42)`).
-4. **Preserve diagnostics**: Keep panic traces, compiler errors, assertion failures, and surrounding context intact.
-
-### 4.3 `json.rs` — Structural JSON Compactor
-
-Powered by `serde_json` (in-place `Value` walk):
-
-1. **Prune empty/null fields**: Recursively remove keys whose values are `null`, `[]`, or `{}`.
-2. **Profile-based noise key stripping**:
-   - `JsonProfile::GitHub`: Strip boilerplate hypermedia/internal keys (`node_id`, `gravatar_id`, `followers_url`, `following_url`, `gists_url`, `starred_url`, `subscriptions_url`, `organizations_url`, `repos_url`, `events_url`, `received_events_url`, `hooks_url`, `issue_events_url`, `assignees_url`, `branches_url`, `tags_url`, `blobs_url`, `git_tags_url`, `git_refs_url`, `trees_url`, `statuses_url`, `languages_url`, `stargazers_url`, `contributors_url`, `subscribers_url`, `subscription_url`, `commits_url`, `git_commits_url`, `comments_url`, `issue_comment_url`, `contents_url`, `compare_url`, `merges_url`, `archive_url`, `downloads_url`, `issues_url`, `pulls_url`, `milestones_url`, `notifications_url`, `labels_url`, `releases_url`, `deployments_url`) while keeping `url`, `html_url`, `diff_url`, `patch_url`, and all domain fields.
-   - `JsonProfile::Generic` (HTTP search APIs): Keep all non-empty semantic fields (`title`, `url`, `link`, `snippet`, `content`, `description`, `results`, etc.), stripping only nulls/empties and excessive whitespace inside string fields.
-3. **Compact serialization**: Emit compact JSON (`serde_json::to_vec`) instead of pretty-printed multi-line JSON.
-4. **Fallback**: If `serde_json::from_slice` fails, return raw bytes untouched.
-
-### 4.4 `html.rs` — HTTP Web Search & Page Compactor
-
-A fast, single-pass byte/tag scanner using `memchr` (no `html5ever` or headless browser overhead):
-
-1. **Drop non-content subtrees**: Skip `<script>`, `<style>`, `<noscript>`, `<svg>`, `<nav>`, `<footer>`, `<aside>`, `<iframe>`, and `<!-- ... -->` entirely.
-2. **Preserve code**: Convert `<pre>...</pre>` and `<code>...</code>` to fenced/inline Markdown without mutating inner whitespace.
-3. **Lightweight semantic conversion**:
-   - `<h1>`–`<h6>` -> `# `–`###### `
-   - `<a href="...">text</a>` -> `[text](href)` (dropping `javascript:` / empty `#` links)
-   - `<li>` -> `- `
-   - `<p>`, `<br>`, `<div>`, `<tr>` -> line breaks
-4. **Entity decoding & whitespace collapse**: Decode common HTML entities (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&#39;`, `&nbsp;`) and collapse consecutive blank lines.
+1. **`markdown.rs`**: Line-based scanner that tracks fenced code blocks (` ``` ` / `~~~`), multi-line HTML comments (`<!-- ... -->`), and `<svg>` blocks. Outside code fences, removes inline comments, `<svg>`, `<picture>`, base64 data URIs, empty-alt icons, and badge tables, and unfolds `<details><summary>` into `###` headings.
+2. **`logs.rs`**: Resolves `\r` progress-bar overwrites, strips ANSI CSI/OSC escape codes and RFC3339 timestamps, groups `<job>\t<step>\t` lines into `=== job / step ===` headers, drops `##[group]`/`##[endgroup]`, and collapses consecutive duplicate lines into `(xN)` counts.
+3. **`json.rs`**: Parses JSON with `serde_json`, drops `null`/empty values, removes noisy GitHub `*_url` boilerplate (keeping `html_url`, `diff_url`, `patch_url`, `clone_url`, `ssh_url`, `git_url`), compacts `"body"` Markdown in GitHub objects, and runs `cap_json_value` to halve the largest multi-element arrays when serialized output exceeds `TOKRIM_MAX_BYTES` (`32,768` default)—keeping `stdout` 100% valid JSON.
+4. **`html.rs`**: Isolates `<main>`/`<article>`/`<body>` when present, skips `<script>`, `<style>`, `<noscript>`, `<svg>`, `<nav>`, `<footer>`, `<aside>`, and `<iframe>` using `memchr` for UTF-8-safe tag scanning, converts headings, lists, links, `<table>`s, and `<pre><code class="language-...">` blocks into Markdown, decodes named and numeric HTML entities, and falls back to `<title>` + `<meta name="description">` on JS SPAs.
+5. **`diff.rs`**: Buffers each `diff --git` hunk and replaces lockfiles (`Cargo.lock`, `package-lock.json`, `yarn.lock`, etc.) and generated files (`*.min.js`, `*.min.css`, `*.snap`, `*.pb.go`, `*.map`) with a one-line summary.
+6. **`list.rs`**: Trims `\t`-separated cells, shortens `YYYY-MM-DDTHH:MM:SSZ` timestamps to `YYYY-MM-DD`, and joins columns with ` | `.
 
 ---
 
 ## 5. Spill-to-File Recovery (`src/spill.rs`)
 
-When compaction reduces a sizable payload, `dens` persists the untouched raw `stdout` locally so agents can inspect details with `grep` or `head` without re-running network/API calls:
-
-1. **Runtime directory**: `$XDG_RUNTIME_DIR/dens` (fallback: `/tmp/dens-<uid>` via `libc::getuid()`), created with mode `0700`.
-2. **Spill threshold** (configurable via env):
-   - Only spill if `raw_len >= 4096` bytes AND `saved_bytes >= 1024` bytes (default).
-3. **Atomic-style unique naming**: `<tool>-<epoch_secs>-<fastrand_hex>.raw`, written with mode `0600`.
-4. **One-line recovery pointer** appended to compacted `stdout`:
-   ```text
-   [dens: compacted 42.1KB -> 3.8KB (91% saved) | raw: /run/user/1000/dens/gh-1733837363-a1b2c3.raw]
-   ```
-5. **Opportunistic cleanup**: On spill write, delete `.raw` files in the spill directory older than 24 hours (`DENS_SPILL_TTL_SECS`).
-
----
-
-## 6. Dependencies & Build Profile
-
-[Cargo.toml](file:///home/dev/projects/dens/Cargo.toml) includes the core crates (`aho-corasick`, `memchr`, `libc`, `fastrand`, `serde_json`) with `opt-level = 3`, `lto = "fat"`, `panic = "abort"`, and `strip = true`.
+- **Directory**: `$TOKRIM_SPILL_DIR`, `$XDG_RUNTIME_DIR/tokrim`, or `/tmp/tokrim-<uid>` (`0700` dir, `0600` `.raw` files, 24-hour TTL cleanup on write).
+- **Tier-1 spill**: Triggers when `raw >= 4096 B` and `saved >= 1024 B`. Saves `raw` and emits `[tkr: compacted X -> Y (Z% saved) | raw: /path/to/file.raw]`.
+- **Tier-2 cap**: Triggers when `compacted > TOKRIM_MAX_BYTES` (`32,768` default). For non-JSON outputs, slices head/tail while keeping a window around middle-of-log failure lines (`error[`, `error:`, `##[error]`, `panicked at`, `FAILED`). For `Pipeline::Json`, `pointer_on_stdout = false` and `cap_utf8_on_overflow = false`, so `stdout` stays valid JSON and the `.raw` pointer is printed to `stderr`.

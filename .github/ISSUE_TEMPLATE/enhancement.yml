@@ -1,0 +1,51 @@
+name: 💡 Feature Request
+description: Propose a new cleaner, flag, supported command, or workflow improvement.
+title: "[FEATURE] <short description>"
+labels: ["enhancement"]
+
+body:
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Why do we need this improvement?
+      description: What command, payload, or AI agent workflow currently wastes tokens or breaks?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe what `tkr` should output or how the CLI/hook should behave. Include a small raw vs expected sample if possible.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: breaking_change
+    attributes:
+      label: Breaking change
+      description: Would this change existing CLI flags, JSON validity, or passthrough behavior?
+      options:
+        - "No"
+        - "Yes"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Before submitting
+      options:
+        - label: "I searched open and closed issues and did not find a duplicate"
+          required: true
+        - label: "I read the [Contributing Guide](https://github.com/devxdh/tokrim/blob/main/CONTRIBUTING.md)"
+          required: true
+
+  - type: dropdown
+    id: willing_to_work
+    attributes:
+      label: Are you willing to work on this issue?
+      description: Not required, though we are happy to help guide a PR.
+      options:
+        - "Yes, I am willing to submit a PR!"
+        - "No, someone else can work on it"

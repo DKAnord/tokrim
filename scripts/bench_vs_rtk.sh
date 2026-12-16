@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -u
-TKR="/home/dev/.local/bin/tkr"
-RTK="/home/dev/.local/bin/rtk"
-OUT_DIR="/home/dev/.gemini/antigravity-cli/brain/af8ca6d5-1e59-4657-b152-b0bfede53df8/scratch/vs_rtk_out"
+TKR="${TKR:-./target/release/tkr}"
+RTK="${RTK:-$(command -v rtk)}"
+OUT_DIR="${OUT_DIR:-/tmp/tkr_bench_out}"
 mkdir -p "$OUT_DIR"
 
 echo "rtk: $($RTK --version)"
@@ -44,9 +44,13 @@ bench "gh_api_pr"              gh api repos/asyncapi/generator/pulls/2356
 bench "gh_api_repo"            gh api repos/BurntSushi/ripgrep
 bench "gh_pr_diff"             gh pr diff 2356 -R asyncapi/generator
 bench "gh_pr_list"             gh pr list -R asyncapi/generator --limit 10
+bench "gh_pr_checks"           gh pr checks 2356 -R asyncapi/generator
+bench "gh_release_view"        gh release view 14.1.0 -R BurntSushi/ripgrep
 bench "gh_run_view_log"        gh run view 48542850387 -R asyncapi/generator --log
 bench "curl_docs_rs"           curl -sL https://docs.rs/memchr/latest/memchr/
 bench "curl_cargo_docs"        curl -sL https://doc.rust-lang.org/cargo/reference/manifest.html
 bench "curl_github_html"       curl -sL https://github.com/asyncapi/generator
 bench "curl_wikipedia_rust"    curl -sL -A "tokrim-bench/0.1" "https://en.wikipedia.org/wiki/Rust_(programming_language)"
 bench "curl_crates_io_json"    curl -sL -A "tokrim-bench/0.1" https://crates.io/api/v1/crates/serde_json
+bench "wget_docs_rs"           wget -qO- https://docs.rs/memchr/latest/memchr/
+bench "wget_crates_io_json"    wget -qO- -U "tokrim-bench/0.1" https://crates.io/api/v1/crates/serde_json
