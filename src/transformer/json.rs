@@ -121,8 +121,17 @@ fn compact_value(val: &mut Value, profile: JsonProfile) {
                 if profile == JsonProfile::GitHub && is_github_noise_key(&key) {
                     continue;
                 }
+                if profile == JsonProfile::GitLab && is_gitlab_noise_key(&key) {
+                    continue;
+                }
                 if profile == JsonProfile::GitHub
                     && key == "body"
+                    && let Value::String(ref mut s) = child
+                {
+                    *s = markdown::compact(s);
+                }
+                if profile == JsonProfile::GitLab
+                    && (key == "description" || key == "body")
                     && let Value::String(ref mut s) = child
                 {
                     *s = markdown::compact(s);
@@ -134,6 +143,12 @@ fn compact_value(val: &mut Value, profile: JsonProfile) {
                     compact_embedded_repo(branch_map);
                 }
                 compact_value(&mut child, profile);
+                if profile == JsonProfile::GitLab
+                    && key == "time_stats"
+                    && is_zero_time_stats(&child)
+                {
+                    continue;
+                }
                 if !is_empty_value(&child) {
                     map.insert(key, child);
                 }
@@ -179,6 +194,27 @@ fn compact_embedded_repo(branch_map: &mut serde_json::Map<String, Value>) {
             }
         }
     }
+}
+
+/// Returns true for GitLab API avatar and hypermedia boilerplate keys.
+fn is_gitlab_noise_key(key: &str) -> bool {
+    matches!(key, "avatar_url" | "gravatar_id" | "_links")
+}
+
+/// Returns true when a GitLab `time_stats` object has zero estimate and zero spent time.
+fn is_zero_time_stats(val: &Value) -> bool {
+    let Some(map) = val.as_object() else {
+        return false;
+    };
+    let est = map
+        .get("time_estimate")
+        .and_then(Value::as_u64)
+        .unwrap_or(1);
+    let spent = map
+        .get("total_time_spent")
+        .and_then(Value::as_u64)
+        .unwrap_or(1);
+    est == 0 && spent == 0 && map.len() <= 2
 }
 
 /// Returns true for GitHub API metadata keys (`node_id`, `avatar_url`, `_links`, and secondary `*_url` fields).
