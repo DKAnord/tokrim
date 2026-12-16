@@ -29,15 +29,15 @@ cargo build --release --locked
 | Path | Responsibility |
 | :--- | :--- |
 | `src/main.rs` | CLI entrypoint, built-in subcommands, `run_pipe`, `run_proxy` |
-| `src/runner.rs` | `$PATH` lookup for `gh`/`curl`/`wget`, `fstat` redirect check, 32 MB streaming capture |
-| `src/router.rs` | Allowlist routing (`gh`, `curl`, `wget`), `tkr pipe` content sniffer |
+| `src/runner.rs` | `$PATH` lookup for `gh`/`glab`/`curl`/`wget`, `fstat` redirect check, 32 MB streaming capture |
+| `src/router.rs` | Allowlist routing (`gh`, `glab`, `curl`, `wget`), `tkr pipe` content sniffer |
 | `src/transformer.rs` | `Transformer` trait, `TransformContext`, `TransformResult`, shared line helper |
-| `src/transformer/markdown.rs` | GitHub PR/issue/release Markdown cleaner (keeps fenced code blocks intact) |
+| `src/transformer/markdown.rs` | GitHub/GitLab PR, MR, issue, and release Markdown cleaner (keeps fenced code blocks intact) |
 | `src/transformer/logs.rs` | CI log cleaner (ANSI/timestamp/`##[group]` stripping, step headers, duplicate collapse) |
-| `src/transformer/json.rs` | Structural JSON cleaner and >32 KB array cap (`cap_json_value`) |
+| `src/transformer/json.rs` | Structural JSON cleaner (`gh`/`glab`/HTTP) and >32 KB array cap (`cap_json_value`) |
 | `src/transformer/html.rs` | Single-pass HTML-to-Markdown cleaner (`<main>`/`<article>`, tables, code langs, SPA fallback) |
-| `src/transformer/diff.rs` | `gh pr diff` lockfile and generated-bundle omission |
-| `src/transformer/list.rs` | `gh pr/issue/run/release list`, `pr checks`, and `search` table compaction |
+| `src/transformer/diff.rs` | `gh pr diff` / `glab mr diff` lockfile and generated-bundle omission |
+| `src/transformer/list.rs` | `gh`/`glab` list, `search`, and `gh pr checks` compactor |
 | `src/spill.rs` | Private `.raw` spill persistence (`0700`/`0600`), 24h TTL cleanup, Tier-2 error capping |
 | `src/stats.rs` | Append-only `stats.tsv` tracker (`tkr stats`) |
 | `src/init.rs` & `src/hook.rs` | `tkr init`, `tkr doctor`, and `PreToolUse` command rewriting |

@@ -2,12 +2,12 @@
 name = "tokrim"
 version = "0.6.0"
 edition = "2024"
-description = "Trim noisy gh CLI and curl/wget output for AI coding agents in one fast Rust binary."
+description = "CLI proxy that cuts up to 92% of token waste from Git, web, and API tools while keeping valid JSON and errors."
 license = "MIT"
 repository = "https://github.com/devxdh/tokrim"
 homepage = "https://github.com/devxdh/tokrim"
 readme = "README.md"
-keywords = ["cli", "github", "llm", "ai-agents", "token-reduction"]
+keywords = ["cli", "ai-agents", "token-reduction", "github", "gitlab"]
 categories = ["command-line-utilities", "development-tools"]
 
 [[bin]]
