@@ -22,7 +22,7 @@ src/
   lib.rs                    # Library crate root exposing all modules for integration tests
   main.rs                   # CLI entrypoint, built-in commands, `run_proxy`, `run_pipe`, `apply_pipeline`
   runner.rs                 # `$PATH` upstream lookup, `fstat` redirect check, 32 MB streaming capture
-  router.rs                 # Allowlist routing (`gh`, `curl`, `wget`), `tkr pipe` sniffer, and payload sniffing
+  router.rs                 # Allowlist routing (`gh`, `glab`, `curl`, `wget`), `tkr pipe` sniffer, and payload sniffing
   spill.rs                  # 0700/0600 raw log persistence, 24h TTL cleanup, error-focused Tier-2 cap
   stats.rs                  # Append-only savings log (`stats.tsv`) and `tkr stats` summary
   init.rs                   # `tkr init` (global & `--project` AGENTS.md) and `tkr doctor`
@@ -30,12 +30,12 @@ src/
   completions.rs            # Static shell completion scripts (bash, zsh, fish, powershell)
   transformer.rs            # `Transformer` trait, `TransformContext`, `TransformResult`
   transformer/
-    markdown.rs             # GitHub PR/issue Markdown cleaner (code-fence-aware)
+    markdown.rs             # GitHub/GitLab PR, MR, issue, and release Markdown cleaner (code-fence-aware)
     logs.rs                 # CI log cleaner (`job\tstep\t` grouping, ANSI/timestamp/group stripping)
-    json.rs                 # Structural JSON cleaner (`gh api`, `--json`, search APIs)
-    html.rs                 # Readability-lite HTML-to-Markdown cleaner (`<main>`/`<article>`)
-    diff.rs                 # `gh pr diff` lockfile hunk omission
-    list.rs                 # Tabular `gh pr/issue/run list` row compactor
+    json.rs                 # Structural JSON cleaner (`gh api`, `glab api`, `--json`, search APIs) + array cap
+    html.rs                 # Readability-lite HTML-to-Markdown cleaner (`<main>`/`<article>`, tables, SPA fallback)
+    diff.rs                 # `gh pr diff` / `glab mr diff` lockfile & generated-bundle hunk omission
+    list.rs                 # Tabular `gh`/`glab` list and `gh pr checks` compactor
 tests/
   tokrim_tests.rs           # Offline unit/fixture tests + `#[ignore]` live `gh`/`curl` tests
   fixtures/                 # Captured real-world `gh` and `curl` payloads
@@ -47,11 +47,11 @@ install.sh / install.ps1    # SHA-256 verified installers for Linux/macOS and Wi
 ## 2. Core Contracts (Non-Negotiable Invariants)
 
 1. **Allowlist Over Denylist (`src/router.rs`)**
-   - Only compact explicitly allowlisted `gh` subcommands (`api`, `pr view/comment/diff/list`, `issue view/comment/list`, `run view/list`) and `curl`/`wget` (`-O-`/`-qO-`) HTML/JSON outputs.
-   - Always pass through untouched on `TOKRIM_BYPASS=1`, regular-file `stdout` redirects (`> file` via `S_ISREG`), `--jq`/`--template`/`-o`/`-O`/`-I`, non-UTF8 binary payloads, and streams exceeding `MAX_CAPTURE_BYTES` (`32 MB` in `src/runner.rs`).
+   - Only compact explicitly allowlisted `gh` subcommands (`api`, `pr view/comment/diff/list/checks`, `issue view/comment/list`, `run view/list`, `release view/list`, `repo view`, `search issues/prs/code/repos`), `glab` subcommands (`api`, `mr view/diff/list/note`, `issue view/list/note`, `ci trace/list/status`, `release view/list`, `repo view`), and `curl`/`wget` (`-O-`/`-qO-`) HTML/JSON outputs.
+   - Always pass through untouched on `TOKRIM_BYPASS=1`, regular-file `stdout` redirects (`> file` via `S_ISREG`), `--jq`/`--template`/`-o`/`-O`/`-I`/`--web`, non-UTF8 binary payloads, and streams exceeding `MAX_CAPTURE_BYTES` (`32 MB` in `src/runner.rs`).
 
-2. **Valid JSON on `stdout` (`src/main.rs`, `src/spill.rs`)**
-   - `Pipeline::Json` **must** keep `cfg.pointer_on_stdout = false` and emit any `[tkr: compacted ...]` pointer to `stderr`. Never append non-JSON text to `stdout` on JSON pipelines.
+2. **Valid JSON on `stdout` (`src/main.rs`, `src/spill.rs`, `src/transformer/json.rs`)**
+   - `Pipeline::Json` **must** keep `cfg.pointer_on_stdout = false` and `cfg.cap_utf8_on_overflow = false`, emitting any `[tkr: compacted ...]` pointer to `stderr`. Never append non-JSON text or text-slice markers to `stdout` on JSON pipelines; oversized JSON is trimmed structurally via `cap_json_value`.
 
 3. **Code Block Protection (`src/transformer/markdown.rs`, `src/transformer/html.rs`)**
    - Never alter content inside fenced code blocks (` ``` ` / `~~~`) or `<pre><code>` elements.
