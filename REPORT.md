@@ -1,24 +1,24 @@
 # `tokrim` (`tkr`) Benchmark Report
 
-**Environment**: Linux, `tkr 0.5.0` (`opt-level=3`, `lto="fat"`), `rtk 1.3.0`, live `gh` CLI, `curl`, and `wget`.
+**Environment**: Linux, `tkr 0.5.1` (`opt-level=3`, `lto="fat"`), `rtk 1.3.0`, live `gh` CLI, `curl`, and `wget`.
 **Token estimate**: `~4 bytes/token` (`ceil(bytes / 4)`). Every run is piped (`| cat`) to match how AI agents capture `stdout`.
 
 ---
 
-## 1. Raw vs `rtk 1.3.0` vs `tkr 0.5.0`
+## 1. Raw vs `rtk 1.3.0` vs `tkr 0.5.1`
 
 Script: [`scripts/bench_vs_rtk.sh`](./scripts/bench_vs_rtk.sh)
 
-| Category | Command | Raw | `rtk 1.3.0` (Cut) | `tkr 0.5.0` (Cut) |
+| Category | Command | Raw | `rtk 1.3.0` (Cut) | `tkr 0.5.1` (Cut) |
 | :--- | :--- | ---: | ---: | ---: |
 | `gh-pr` | `gh pr view 2356 -R asyncapi/generator -c` | 6,608 B | 0 B *(error)*¹ | 5,204 B (**21%**) |
 | `gh-pr` | `gh pr view 2356 -R asyncapi/generator --json title,body,comments` | 10,495 B | 10,495 B (0%) | 8,694 B (**17%**) |
 | `gh-issue` | `gh issue view 2351 -R asyncapi/generator` | 3,303 B | 3,363 B (-1%) | 3,293 B (**0%**) |
-| `gh-api` | `gh api repos/asyncapi/generator/pulls/2356` | 25,100 B | 25,100 B (0%) | 10,217 B (**59%**) |
+| `gh-api` | `gh api repos/asyncapi/generator/pulls/2356` | 25,100 B | 25,100 B (0%) | 6,372 B (**74%**) |
 | `gh-api` | `gh api repos/BurntSushi/ripgrep` | 5,485 B | 5,485 B (0%) | 1,660 B (**69%**) |
 | `gh-diff` | `gh pr diff 2356 -R asyncapi/generator` | 958 B | 700 B (26%) | 108 B (**88%**)² |
 | `gh-list` | `gh pr list -R asyncapi/generator --limit 10` | 1,364 B | 865 B (**36%**)³ | 1,344 B (**1%**)³ |
-| `gh-checks` | `gh pr checks 2356 -R asyncapi/generator` | 2,333 B | 86 B (**96%**)⁴ | 2,438 B (-4%)⁴ |
+| `gh-checks` | `gh pr checks 2356 -R asyncapi/generator` | 2,333 B | 86 B (96%)⁴ | 29 B (**98%**)⁴ |
 | `gh-rel` | `gh release view 14.1.0 -R BurntSushi/ripgrep` | 2,976 B | 2,976 B (0%) | 2,952 B (**0%**) |
 | `gh-ci` | `gh run view 48542850387 -R asyncapi/generator --log` | 233,466 B | 233,466 B (0%) | 32,930 B (**85%**) |
 | `curl-doc` | `curl -sL https://docs.rs/memchr/latest/memchr/` | 26,444 B | 26,445 B (0%) | 9,223 B (**65%**) |
@@ -31,19 +31,19 @@ Script: [`scripts/bench_vs_rtk.sh`](./scripts/bench_vs_rtk.sh)
 
 ### Totals
 
-- **`gh` (9 targets where both worked)**: Raw `285,480 B` → `rtk` `282,536 B` (**1.0%**) | `tkr` `63,636 B` (**77.7%**)
-  - All 10 `gh` targets (counting the `rtk` error as `0 B`): Raw `292,088 B` → `rtk` `282,536 B` (**3.3%**) | `tkr` `68,840 B` (**76.4%**)
+- **`gh` (9 targets where both worked)**: Raw `285,480 B` → `rtk` `282,536 B` (**1.0%**) | `tkr` `57,382 B` (**79.9%**)
+  - All 10 `gh` targets (counting the `rtk` error as `0 B`): Raw `292,088 B` → `rtk` `282,536 B` (**3.3%**) | `tkr` `62,586 B` (**78.6%**)
 - **`curl` + `wget` (7 targets)**: Raw `2,160,732 B` → `rtk` `2,160,726 B` (**0.0%**) | `tkr` `124,428 B` (**94.2%**)
-- **Combined (16 targets where both worked)**: Raw `2,446,212 B` (~611,553 tok) → `rtk` `2,443,262 B` (~610,816 tok, **0.1%**) | `tkr` `188,064 B` (~47,016 tok, **92.3%**)
-  - All 17 targets: Raw `2,452,820 B` → `rtk` `2,443,262 B` (**0.4%**) | `tkr` `193,268 B` (**92.1%**)
+- **Combined (16 targets where both worked)**: Raw `2,446,212 B` (~611,553 tok) → `rtk` `2,443,262 B` (~610,816 tok, **0.1%**) | `tkr` `181,810 B` (~45,453 tok, **92.6%**)
+  - All 17 targets: Raw `2,452,820 B` → `rtk` `2,443,262 B` (**0.4%**) | `tkr` `187,014 B` (**92.4%**)
 
 ### Notes on the runs
 
 1. **¹ `rtk` failed on `gh pr view -c`**: `rtk 1.3.0` adds `--json` internally on `gh pr view`, so passing `-c` makes `gh` exit `1` (`specify only one of --comments or --json`) with `0 B` on `stdout`. `tkr` passes `-c` through and strips bot comments (**21%** cut).
 2. **² `gh pr diff` lockfile**: PR #2356 only touched `package-lock.json`. `tkr` replaced the lockfile hunk with a one-line summary (`108 B`), while `rtk` kept the diff lines (`700 B`).
 3. **³ `gh pr list`**: `rtk` prints `[open] #2350 <short title> (author)` (`865 B`, **36%** cut), dropping branch names and timestamps. `tkr` keeps every column (including branch names) and trims ISO timestamps to `YYYY-MM-DD` (`1,344 B`, **1%** cut).
-4. **⁴ `rtk` beat `tkr` on `gh pr checks`**: `rtk` summarizes checks into `Passed: 19 / Failed: 0 / Skipped/cancelled: 2` (`86 B`, **96%** cut). `tkr` keeps all individual check rows (`2,438 B`, **-4%** from `" | "` spacing).
-5. **⁵ Valid JSON above 32 KB**: All 5 JSON targets (`gh_api_pr`, `gh_api_repo`, `gh_pr_view_json`, `curl_crates_io_json`, `wget_crates_io_json`) stayed **100% valid JSON** under `tkr 0.5.0`. For `crates.io` (`289,559 B`), `tkr` trimmed the `versions` array structurally (`_tkr_truncated: true`, `19,767 B`, **93%** cut) and wrote the full JSON to `.raw`.
+4. **⁴ `gh pr checks`**: `rtk` summarizes checks into `Passed: 19 / Failed: 0 / Skipped/cancelled: 2` (`86 B`, **96%** cut). `tkr` summarizes passing/skipped checks into `Checks: 19 passed, 2 skipped` (`29 B`, **98%** cut) while preserving full failing/pending rows and their Actions job URLs whenever anything fails.
+5. **⁵ Valid JSON above 32 KB**: All 5 JSON targets (`gh_api_pr`, `gh_api_repo`, `gh_pr_view_json`, `curl_crates_io_json`, `wget_crates_io_json`) stayed **100% valid JSON** under `tkr 0.5.1`. For `crates.io` (`289,559 B`), `tkr` trimmed the `versions` array structurally (`_tkr_truncated: true`, `19,767 B`, **93%** cut) and wrote the full JSON to `.raw`.
 6. **Different scopes**: `rtk` handles many dev tools (`git`, `cargo`, `pytest`, `npm`) and passed `gh api`, `gh run view --log`, `gh release view`, `curl`, and `wget` through untouched here. `tkr` only targets `gh`, `curl`, and `wget`, so many people run both together.
 
 ---

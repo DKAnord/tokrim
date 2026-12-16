@@ -116,17 +116,18 @@ tkr stats
 
 ## Real-World Results
 
-Measured on live GitHub repos and web pages (see [REPORT.md](./REPORT.md) for the full dataset and [Raw vs `rtk 1.3.0` vs `tkr 0.5.0`](./REPORT.md#1-raw-vs-rtk-130-vs-tkr-050)):
+Measured on live GitHub repos and web pages (see [REPORT.md](./REPORT.md) for the full dataset and [Raw vs `rtk 1.3.0` vs `tkr 0.5.1`](./REPORT.md#1-raw-vs-rtk-130-vs-tkr-051)):
 
 | Command | Raw | `tkr` | Saved |
 | :--- | ---: | ---: | ---: |
+| `gh pr checks 2356 -R asyncapi/generator` | ~584 tok | ~8 tok | **98%** |
 | `curl -sL https://en.wikipedia.org/wiki/Rust_(programming_language)` | ~271,203 tok | ~4,486 tok | **98%** |
 | `curl -sL https://github.com/asyncapi/generator` | ~95,225 tok | ~5,589 tok | **94%** |
 | `curl -sL https://crates.io/api/v1/crates/serde_json` | ~72,390 tok | ~4,942 tok | **93%** |
 | `gh run view 48542850387 -R asyncapi/generator --log` | ~58,367 tok | ~8,233 tok | **85%** |
+| `gh api repos/asyncapi/generator/pulls/2356` | ~6,275 tok | ~1,593 tok | **74%** |
 | `gh api repos/BurntSushi/ripgrep` | ~1,372 tok | ~415 tok | **69%** |
 | `curl -sL https://docs.rs/memchr/latest/memchr/` | ~6,611 tok | ~2,306 tok | **65%** |
-| `gh api repos/asyncapi/generator/pulls/2356` | ~6,275 tok | ~2,555 tok | **59%** |
 
 *(Plain human prose—like a normal issue description—is left untouched so real details stay intact.)*
 
