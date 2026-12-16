@@ -1,0 +1,29 @@
+name: 📑 Docs
+description: Propose fixes or improvements to tokrim docs, benchmarks, or code comments.
+title: "[DOCS] <short description>"
+labels: ["documentation"]
+
+body:
+  - type: textarea
+    id: changes
+    attributes:
+      label: What documentation changes are you proposing?
+      description: Which file (`README.md`, `REPORT.md`, `CONTRIBUTING.md`, `architecture.md`, or `src/` docs) needs an update and why?
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Before submitting
+      options:
+        - label: "I read the [Contributing Guide](https://github.com/devxdh/tokrim/blob/main/CONTRIBUTING.md)"
+          required: true
+
+  - type: dropdown
+    id: willing_to_work
+    attributes:
+      label: Are you willing to work on this issue?
+      options:
+        - "Yes, I am willing to submit a PR!"
+        - "No, someone else can work on it"

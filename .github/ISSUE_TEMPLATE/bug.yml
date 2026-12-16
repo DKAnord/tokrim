@@ -1,0 +1,63 @@
+name: 🐛 Bug Report
+description: Report a bug, edge case, or unexpected compaction output in tkr.
+title: "[BUG] <short description>"
+labels: ["bug"]
+
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the bug
+      description: A clear summary of what went wrong (broken JSON, missing error lines, panics, wrong exit code, etc.).
+    validations:
+      required: true
+
+  - type: textarea
+    id: command
+    attributes:
+      label: Command & Reproduce Steps
+      description: Exact `tkr` command and flags (or `tkr pipe` input) so we can reproduce it.
+      value: |
+        1. Ran `tkr ...`
+        2. Observed output / error:
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What `tkr` should have returned or passed through instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Help us reproduce across platforms.
+      value: |
+        - OS: (e.g., Linux, macOS, Windows)
+        - `tkr --version`:
+        - Upstream tool version (`gh --version` / `curl --version` / `wget --version`):
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Before submitting
+      options:
+        - label: "I searched open and closed issues and did not find a duplicate"
+          required: true
+        - label: "I read the [Contributing Guide](https://github.com/devxdh/tokrim/blob/main/CONTRIBUTING.md)"
+          required: true
+
+  - type: dropdown
+    id: willing_to_work
+    attributes:
+      label: Are you willing to work on this issue?
+      description: Not required, though we are happy to help guide a PR.
+      options:
+        - "Yes, I am willing to submit a PR!"
+        - "No, someone else can work on it"
