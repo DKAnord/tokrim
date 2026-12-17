@@ -120,7 +120,8 @@
       "notes": [
         "Skipped automatically when no Kubernetes cluster is reachable.",
         "`-o json` uses `JsonProfile::Kubernetes` to strip `managedFields`, `last-applied-configuration`, `uid`, `resourceVersion`, and empty fields while keeping `stdout` valid JSON.",
-        "Space-padded tables (`get`, `events`, `top`) collapse multi-space padding into ` | ` while keeping single spaces inside cells."
+        "`describe` collapses `Key:   Value` padding, omits `<none>`/`<unset>` leaf fields and `last-applied-configuration`, and compacts `Conditions:`/`Events:` tables.",
+        "Space-padded tables (`get`, `events`, `top`, `api-resources`) collapse multi-space padding into ` | ` while keeping single spaces inside cells."
       ],
       "targets": [
         {
@@ -129,14 +130,29 @@
           "cmd": ["kubectl", "get", "pods", "-A"]
         },
         {
+          "category": "k8s-wide",
+          "name": "kubectl_get_pods_wide",
+          "cmd": ["kubectl", "get", "pods", "-A", "-o", "wide"]
+        },
+        {
+          "category": "k8s-all",
+          "name": "kubectl_get_all",
+          "cmd": ["kubectl", "get", "all", "-A"]
+        },
+        {
           "category": "k8s-json",
           "name": "kubectl_get_pods_json",
           "cmd": ["kubectl", "get", "pods", "-A", "-o", "json"]
         },
         {
-          "category": "k8s-logs",
-          "name": "kubectl_logs_coredns",
-          "cmd": ["kubectl", "-n", "kube-system", "logs", "-l", "k8s-app=kube-dns", "--tail=100"]
+          "category": "k8s-json",
+          "name": "kubectl_get_deployments_json",
+          "cmd": ["kubectl", "get", "deployments", "-A", "-o", "json"]
+        },
+        {
+          "category": "k8s-desc",
+          "name": "kubectl_describe_node",
+          "cmd": ["kubectl", "describe", "node"]
         },
         {
           "category": "k8s-events",
@@ -157,7 +173,8 @@
       "requires_bin": "glab",
       "notes": [
         "Runs against public `gitlab-org/cli` (no auth required for public read/API calls).",
-        "`glab api` and `-F json` use `JsonProfile::GitLab` to strip `avatar_url`, `gravatar_id`, `_links`, and zero `time_stats`, while compacting `description` and `body` Markdown."
+        "`glab mr/issue/release list` deduplicates repeated `Name == Tag` / `!id` prefixes and trims `about ` age prefixes.",
+        "`glab api` and `-F json` use `JsonProfile::GitLab` to strip `avatar_url`, `gravatar_id`, `_links`, zero `time_stats`, zero `task_completion_status`, and default false flags while compacting `description` and `body` Markdown."
       ],
       "targets": [
         {
@@ -177,8 +194,23 @@
         },
         {
           "category": "glab-api",
+          "name": "glab_api_project",
+          "cmd": ["glab", "api", "projects/gitlab-org%2Fcli"]
+        },
+        {
+          "category": "glab-api",
           "name": "glab_api_mrs",
           "cmd": ["glab", "api", "projects/gitlab-org%2Fcli/merge_requests?per_page=5"]
+        },
+        {
+          "category": "glab-api",
+          "name": "glab_api_issues",
+          "cmd": ["glab", "api", "projects/gitlab-org%2Fcli/issues?per_page=5"]
+        },
+        {
+          "category": "glab-api",
+          "name": "glab_api_pipelines",
+          "cmd": ["glab", "api", "projects/gitlab-org%2Fcli/pipelines?per_page=10"]
         }
       ]
     }

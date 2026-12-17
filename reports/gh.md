@@ -13,8 +13,8 @@
 | `gh-pr` | `gh pr view 2356 -R asyncapi/generator -c` | 6,608 B (~1,652 tok) | 0 B *(exit 1)* | 5,204 B (**21%**) |
 | `gh-pr` | `gh pr view 2356 -R asyncapi/generator --json title,body,comments` | 10,495 B (~2,624 tok) | 10,495 B (0%) | 8,694 B (**17%**) |
 | `gh-issue` | `gh issue view 2351 -R asyncapi/generator` | 3,303 B (~826 tok) | 3,363 B (-1%) | 3,293 B (**0%**) |
-| `gh-api` | `gh api repos/asyncapi/generator/pulls/2356` | 25,100 B (~6,275 tok) | 25,100 B (0%) | 6,372 B (**74%**) |
-| `gh-api` | `gh api repos/BurntSushi/ripgrep` | 5,485 B (~1,372 tok) | 5,485 B (0%) | 1,660 B (**69%**) |
+| `gh-api` | `gh api repos/asyncapi/generator/pulls/2356` | 25,100 B (~6,275 tok) | 25,100 B (0%) | 6,164 B (**75%**) |
+| `gh-api` | `gh api repos/BurntSushi/ripgrep` | 5,485 B (~1,372 tok) | 5,485 B (0%) | 1,634 B (**70%**) |
 | `gh-diff` | `gh pr diff 2356 -R asyncapi/generator` | 958 B (~240 tok) | 700 B (26%) | 108 B (**88%**) |
 | `gh-list` | `gh pr list -R asyncapi/generator --limit 10` | 1,257 B (~315 tok) | 815 B (35%) | 1,237 B (**1%**) |
 | `gh-checks` | `gh pr checks 2356 -R asyncapi/generator` | 2,333 B (~584 tok) | 86 B (96%) | 29 B (**98%**) |
@@ -25,8 +25,8 @@
 
 ## Totals
 
-- **All 10 targets**: Raw 291,981 B (~72,996 tok) → `tkr` 62,479 B (~15,620 tok) (**78.6%**) | `rtk` 282,486 B (~70,622 tok) (3.3%)
-- **Targets where both succeeded (9)**: Raw 285,373 B (~71,344 tok) → `tkr` 57,275 B (~14,319 tok) (**79.9%**) | `rtk` 282,486 B (~70,622 tok) (1.0%)
+- **All 10 targets**: Raw 291,981 B (~72,996 tok) → `tkr` 62,245 B (~15,562 tok) (**78.7%**) | `rtk` 282,486 B (~70,622 tok) (3.3%)
+- **Targets where both succeeded (9)**: Raw 285,373 B (~71,344 tok) → `tkr` 57,041 B (~14,261 tok) (**80.0%**) | `rtk` 282,486 B (~70,622 tok) (1.0%)
 
 ---
 

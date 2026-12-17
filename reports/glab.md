@@ -10,21 +10,25 @@
 
 | Category | Command | Raw (Est. Tok) | `rtk` (Cut) | `tkr` (Cut) |
 | :--- | :--- | ---: | ---: | ---: |
-| `glab-mr` | `glab mr list -R gitlab-org/cli --per-page 10` | 1,337 B (~335 tok) | 926 B (30%) | 1,395 B (**-4%**) |
-| `glab-issue` | `glab issue list -R gitlab-org/cli --per-page 10` | 2,207 B (~552 tok) | 0 B *(exit 1)* | 2,271 B (**-2%**) |
-| `glab-rel` | `glab release list -R gitlab-org/cli` | 1,153 B (~289 tok) | 626 B (45%) | 1,274 B (**-10%**) |
-| `glab-api` | `glab api 'projects/gitlab-org%2Fcli/merge_requests?per_page=5'` | 27,712 B (~6,928 tok) | 27,712 B (0%) | 22,113 B (**20%**) |
+| `glab-mr` | `glab mr list -R gitlab-org/cli --per-page 10` | 1,337 B (~335 tok) | 926 B (30%) | 1,315 B (**1%**) |
+| `glab-issue` | `glab issue list -R gitlab-org/cli --per-page 10` | 2,201 B (~551 tok) | 0 B *(exit 1)* | 2,205 B (**0%**) |
+| `glab-rel` | `glab release list -R gitlab-org/cli` | 1,153 B (~289 tok) | 626 B (45%) | 764 B (**33%**) |
+| `glab-api` | `glab api projects/gitlab-org%2Fcli` | 970 B (~243 tok) | 970 B (0%) | 745 B (**23%**) |
+| `glab-api` | `glab api 'projects/gitlab-org%2Fcli/merge_requests?per_page=5'` | 27,712 B (~6,928 tok) | 27,712 B (0%) | 21,583 B (**22%**) |
+| `glab-api` | `glab api 'projects/gitlab-org%2Fcli/issues?per_page=5'` | 22,038 B (~5,510 tok) | 22,038 B (0%) | 16,618 B (**24%**) |
+| `glab-api` | `glab api 'projects/gitlab-org%2Fcli/pipelines?per_page=10'` | 3,396 B (~849 tok) | 3,396 B (0%) | 3,276 B (**3%**) |
 
 ---
 
 ## Totals
 
-- **All 4 targets**: Raw 32,409 B (~8,103 tok) → `tkr` 27,053 B (~6,764 tok) (**16.5%**) | `rtk` 29,264 B (~7,316 tok) (9.7%)
-- **Targets where both succeeded (3)**: Raw 30,202 B (~7,551 tok) → `tkr` 24,782 B (~6,196 tok) (**17.9%**) | `rtk` 29,264 B (~7,316 tok) (3.1%)
+- **All 7 targets**: Raw 58,807 B (~14,702 tok) → `tkr` 46,506 B (~11,627 tok) (**20.9%**) | `rtk` 55,668 B (~13,917 tok) (5.3%)
+- **Targets where both succeeded (6)**: Raw 56,606 B (~14,152 tok) → `tkr` 44,301 B (~11,076 tok) (**21.7%**) | `rtk` 55,668 B (~13,917 tok) (1.7%)
 
 ---
 
 ## Notes
 
 - Runs against public `gitlab-org/cli` (no auth required for public read/API calls).
-- `glab api` and `-F json` use `JsonProfile::GitLab` to strip `avatar_url`, `gravatar_id`, `_links`, and zero `time_stats`, while compacting `description` and `body` Markdown.
+- `glab mr/issue/release list` deduplicates repeated `Name == Tag` / `!id` prefixes and trims `about ` age prefixes.
+- `glab api` and `-F json` use `JsonProfile::GitLab` to strip `avatar_url`, `gravatar_id`, `_links`, zero `time_stats`, zero `task_completion_status`, and default false flags while compacting `description` and `body` Markdown.
