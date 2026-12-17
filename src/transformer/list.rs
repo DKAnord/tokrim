@@ -5,7 +5,7 @@
 //! For `gh pr checks`, passing and skipped checks are summarized into counts while any
 //! failing, pending, or cancelled checks keep their full row and job URL.
 
-use crate::transformer::{TransformContext, TransformResult, Transformer};
+use crate::transformer::{TransformContext, TransformResult, Transformer, split_multi_space};
 
 /// Compacts tabular `gh` list and check outputs into concise lines.
 pub struct ListTransformer;
@@ -30,6 +30,8 @@ impl Transformer for ListTransformer {
             compact_pr_checks(text)
         } else if ctx.tool == "kubectl" {
             compact_whitespace_table(text)
+        } else if ctx.tool == "glab" {
+            compact_glab_table(text)
         } else {
             compact_table(text)
         };
@@ -117,6 +119,29 @@ fn compact_table(text: &str) -> String {
     out
 }
 
+/// Formats `glab` tab-separated lists while dropping duplicate `Name == Tag` or
+/// `!id` prefixes (`!4785 | group/proj!4785`) and verbose `"about "` age prefixes.
+fn compact_glab_table(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        let mut cols: Vec<&str> = line
+            .split('\t')
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+            .map(|c| c.strip_prefix("about ").unwrap_or(c))
+            .map(compact_list_cell)
+            .collect();
+        if cols.len() >= 2 && (cols[0] == cols[1] || cols[1].ends_with(cols[0])) {
+            cols.remove(0);
+        }
+        if !cols.is_empty() {
+            out.push_str(&cols.join(" | "));
+            out.push('\n');
+        }
+    }
+    out
+}
+
 /// Formats space-padded tables (`kubectl get`, `kubectl events`, `kubectl top`)
 /// by splitting on runs of two or more spaces and joining columns with ` | `.
 fn compact_whitespace_table(text: &str) -> String {
@@ -133,42 +158,6 @@ fn compact_whitespace_table(text: &str) -> String {
         }
     }
     out
-}
-
-/// Splits a line on runs of 2+ ASCII spaces (or tabs), keeping single spaces inside cell values.
-fn split_multi_space(line: &str) -> Vec<&str> {
-    let bytes = line.as_bytes();
-    let mut cols = Vec::new();
-    let mut start = 0;
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\t' {
-            let cell = line[start..i].trim();
-            if !cell.is_empty() {
-                cols.push(cell);
-            }
-            i += 1;
-            start = i;
-            continue;
-        }
-        if bytes[i] == b' ' && i + 1 < bytes.len() && bytes[i + 1] == b' ' {
-            let cell = line[start..i].trim();
-            if !cell.is_empty() {
-                cols.push(cell);
-            }
-            while i < bytes.len() && bytes[i] == b' ' {
-                i += 1;
-            }
-            start = i;
-            continue;
-        }
-        i += 1;
-    }
-    let tail = line[start..].trim();
-    if !tail.is_empty() {
-        cols.push(tail);
-    }
-    cols
 }
 
 /// Trims RFC3339 timestamps (`YYYY-MM-DDTHH:MM:SSZ`) down to the date (`YYYY-MM-DD`)

@@ -61,6 +61,7 @@ pub enum JsonProfile {
 pub enum Pipeline {
     Markdown,
     Logs,
+    Describe,
     Diff,
     List,
     Json(JsonProfile),
@@ -477,7 +478,8 @@ pub fn select_pipeline(tool: TargetTool, args: &[String], payload: &[u8]) -> Pip
                 return Pipeline::Passthrough;
             }
             match cmd {
-                "logs" | "describe" => Pipeline::Logs,
+                "logs" => Pipeline::Logs,
+                "describe" => Pipeline::Describe,
                 "get" | "events" | "top" | "api-resources" => Pipeline::List,
                 _ => Pipeline::Passthrough,
             }

@@ -1629,3 +1629,80 @@ worker-0                      0/1     CrashLoopBackOff   4 (12m ago)     1h\n";
     assert!(out.contains("NAME | READY | STATUS | RESTARTS | AGE\n"));
     assert!(out.contains("worker-0 | 0/1 | CrashLoopBackOff | 4 (12m ago) | 1h\n"));
 }
+
+#[test]
+fn describe_compacts_kubectl_describe_output_losslessly() {
+    use tokrim::transformer::describe::DescribeTransformer;
+
+    let raw = concat!(
+        "Name:                 coredns-abc\n",
+        "Namespace:            kube-system\n",
+        "Priority:             2000000000\n",
+        "Annotations:          <none>\n",
+        "                      kubectl.kubernetes.io/last-applied-configuration: {\"kind\":\"Pod\"}\n",
+        "IP:                   \n",
+        "Taints:               <none>\n",
+        "Containers:\n",
+        "  coredns:\n",
+        "    Image:            registry.k8s.io/coredns/coredns:v1.14.2\n",
+        "    Container ID:     \n",
+        "Events:\n",
+        "  Type    Reason     Age   From               Message\n",
+        "  Normal  Scheduled  14s   default-scheduler  Successfully assigned pod\n",
+    );
+
+    let ctx = TransformContext {
+        tool: "kubectl",
+        args: &s(&["describe", "pod", "coredns-abc"]),
+    };
+    let res = DescribeTransformer.transform(raw.as_bytes(), &ctx);
+    let out = String::from_utf8(res.output).unwrap();
+    assert!(res.compacted);
+    assert!(out.len() < raw.len());
+    assert!(out.contains("Name: coredns-abc\n"));
+    assert!(out.contains("  coredns:\n    Image: registry.k8s.io/coredns/coredns:v1.14.2\n"));
+    assert!(out.contains("kubectl.kubernetes.io/last-applied-configuration: <omitted>\n"));
+    assert!(!out.contains("<none>"));
+    assert!(!out.contains("Container ID:"));
+    assert!(
+        out.contains(
+            "  Normal | Scheduled | 14s | default-scheduler | Successfully assigned pod\n"
+        )
+    );
+}
+
+#[test]
+fn list_deduplicates_glab_mr_and_release_columns() {
+    use tokrim::transformer::list::ListTransformer;
+
+    let raw = "\
+!4785\tgitlab-org/cli!4785\tchore(deps): update\t(main) <- (renovate/jwt)\n\
+v1.140.0\tv1.140.0\tabout 1 day ago\n";
+    let ctx = TransformContext {
+        tool: "glab",
+        args: &s(&["mr", "list"]),
+    };
+    let res = ListTransformer.transform(raw.as_bytes(), &ctx);
+    let out = String::from_utf8(res.output).unwrap();
+    assert!(res.compacted);
+    assert!(out.contains("gitlab-org/cli!4785 | chore(deps): update | (main) <- (renovate/jwt)\n"));
+    assert!(out.contains("v1.140.0 | 1 day ago\n"));
+}
+
+#[test]
+fn html_strips_rustdoc_section_anchor_glyphs() {
+    use tokrim::transformer::html::HtmlTransformer;
+
+    let html = r##"<html><body><main>
+      <h2>Struct Foo <a href="#struct-foo">§</a></h2>
+      <p>See <a href="https://docs.rs">docs.rs</a> for details.</p>
+    </main></body></html>"##;
+    let ctx = TransformContext {
+        tool: "curl",
+        args: &s(&["-sL", "https://docs.rs"]),
+    };
+    let res = HtmlTransformer.transform(html.as_bytes(), &ctx);
+    let out = String::from_utf8(res.output).unwrap();
+    assert!(!out.contains("[§]"));
+    assert!(out.contains("[docs.rs](https://docs.rs)"));
+}

@@ -280,7 +280,8 @@ impl HtmlScanState {
             "a" => {
                 if let Some(href) = self.link_href.take() {
                     let label = self.link_text.trim();
-                    if !label.is_empty() {
+                    let is_anchor_glyph = label == "§" && href.starts_with('#');
+                    if !label.is_empty() && !is_anchor_glyph {
                         let md_link = format!("[{}]({})", label, href);
                         if self.in_cell {
                             self.cell_buf.push_str(&md_link);

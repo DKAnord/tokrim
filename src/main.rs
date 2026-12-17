@@ -18,6 +18,7 @@ use tokrim::router::{self, Pipeline, TargetTool};
 use tokrim::runner;
 use tokrim::spill::{self, SpillConfig};
 use tokrim::stats;
+use tokrim::transformer::describe::DescribeTransformer;
 use tokrim::transformer::diff::DiffTransformer;
 use tokrim::transformer::html::HtmlTransformer;
 use tokrim::transformer::json::JsonTransformer;
@@ -179,6 +180,7 @@ fn apply_pipeline(pipeline: Pipeline, tool: &str, args: &[String], raw: Vec<u8>)
     let transformed = match pipeline {
         Pipeline::Markdown => MarkdownTransformer.transform(&raw, &ctx),
         Pipeline::Logs => LogsTransformer.transform(&raw, &ctx),
+        Pipeline::Describe => DescribeTransformer.transform(&raw, &ctx),
         Pipeline::Diff => DiffTransformer.transform(&raw, &ctx),
         Pipeline::List => ListTransformer.transform(&raw, &ctx),
         Pipeline::Json(profile) => JsonTransformer { profile }.transform(&raw, &ctx),
