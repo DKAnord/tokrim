@@ -8,6 +8,7 @@
 //! - [`diff`] replaces lockfile hunks in `gh pr diff` with one-line summaries.
 //! - [`list`] turns tab-padded `gh pr/issue/run list` tables into ` | `-separated rows.
 
+pub mod describe;
 pub mod diff;
 pub mod html;
 pub mod json;
@@ -61,4 +62,40 @@ pub(crate) fn collapse_blank_lines(input: &str) -> String {
     } else {
         out.trim_end().to_string() + "\n"
     }
+}
+
+/// Splits a line on tabs or runs of 2+ ASCII spaces, keeping single spaces inside cell values.
+pub(crate) fn split_multi_space(line: &str) -> Vec<&str> {
+    let bytes = line.as_bytes();
+    let mut cols = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\t' {
+            let cell = line[start..i].trim();
+            if !cell.is_empty() {
+                cols.push(cell);
+            }
+            i += 1;
+            start = i;
+            continue;
+        }
+        if bytes[i] == b' ' && i + 1 < bytes.len() && bytes[i + 1] == b' ' {
+            let cell = line[start..i].trim();
+            if !cell.is_empty() {
+                cols.push(cell);
+            }
+            while i < bytes.len() && bytes[i] == b' ' {
+                i += 1;
+            }
+            start = i;
+            continue;
+        }
+        i += 1;
+    }
+    let tail = line[start..].trim();
+    if !tail.is_empty() {
+        cols.push(tail);
+    }
+    cols
 }
