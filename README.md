@@ -116,7 +116,7 @@ tkr stats
 
 ## Real-World Results
 
-Measured on live GitHub repos and web pages (see [REPORT.md](./REPORT.md) for the full dataset and [Raw vs `rtk 1.3.0` vs `tkr 0.5.1`](./REPORT.md#1-raw-vs-rtk-130-vs-tkr-051)):
+Measured on live GitHub, GitLab, Kubernetes, and HTTPS targets (see [REPORT.md](./REPORT.md) and per-tool reports: [gh](./reports/gh.md), [curl/wget](./reports/curl_wget.md), [kubectl](./reports/kubectl.md), [glab](./reports/glab.md)):
 
 | Command | Raw | `tkr` | Saved |
 | :--- | ---: | ---: | ---: |
