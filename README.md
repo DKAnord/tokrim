@@ -116,7 +116,7 @@ tkr stats
 
 ## Real-World Results
 
-Measured on live GitHub repos and web pages (see [REPORT.md](./REPORT.md), [reports/gh.md](./reports/gh.md), and [reports/curl_wget.md](./reports/curl_wget.md) for the full dataset):
+Measured on live GitHub, GitLab, Kubernetes, and HTTPS targets (see [REPORT.md](./REPORT.md) and per-tool reports: [gh](./reports/gh.md), [curl/wget](./reports/curl_wget.md), [kubectl](./reports/kubectl.md), [glab](./reports/glab.md)):
 
 | Command | Raw | `tkr` | Saved |
 | :--- | ---: | ---: | ---: |

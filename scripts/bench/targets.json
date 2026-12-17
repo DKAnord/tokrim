@@ -134,6 +134,11 @@
           "cmd": ["kubectl", "get", "pods", "-A", "-o", "json"]
         },
         {
+          "category": "k8s-logs",
+          "name": "kubectl_logs_coredns",
+          "cmd": ["kubectl", "-n", "kube-system", "logs", "-l", "k8s-app=kube-dns", "--tail=100"]
+        },
+        {
           "category": "k8s-events",
           "name": "kubectl_events",
           "cmd": ["kubectl", "events", "-A"]
@@ -150,9 +155,8 @@
       "title": "GitLab CLI (`glab`) Benchmark Report",
       "report_path": "reports/glab.md",
       "requires_bin": "glab",
-      "preflight": ["glab", "auth", "status"],
       "notes": [
-        "Skipped automatically when `glab` is not installed or authenticated.",
+        "Runs against public `gitlab-org/cli` (no auth required for public read/API calls).",
         "`glab api` and `-F json` use `JsonProfile::GitLab` to strip `avatar_url`, `gravatar_id`, `_links`, and zero `time_stats`, while compacting `description` and `body` Markdown."
       ],
       "targets": [
@@ -160,6 +164,16 @@
           "category": "glab-mr",
           "name": "glab_mr_list",
           "cmd": ["glab", "mr", "list", "-R", "gitlab-org/cli", "--per-page", "10"]
+        },
+        {
+          "category": "glab-issue",
+          "name": "glab_issue_list",
+          "cmd": ["glab", "issue", "list", "-R", "gitlab-org/cli", "--per-page", "10"]
+        },
+        {
+          "category": "glab-rel",
+          "name": "glab_release_list",
+          "cmd": ["glab", "release", "list", "-R", "gitlab-org/cli"]
         },
         {
           "category": "glab-api",
