@@ -9,9 +9,10 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
-use serde_json::{Value, json};
-
 use crate::runner;
+
+mod hooks;
+pub use hooks::apply_hook;
 
 const RULE_BLOCK: &str = "\
 - **TKR for GitHub, GitLab, Kubernetes & HTTP:** Always prefix `gh` (`pr view/comment/diff/list/checks`, `issue view/comment/list`, `run view/list`, `api`), `glab` (`mr view/diff/list`, `issue view/list`, `ci trace/list`, `api`), `kubectl` (`get`, `describe`, `logs`, `events`, `top`), `curl`, and `wget` with `tkr` instead of `rtk` or bare commands (`tkr gh ...`, `tkr glab ...`, `tkr kubectl ...`, `tkr curl ...`, `tkr wget ...`). Never chain `rtk` and `tkr` together.\n\
@@ -334,133 +335,6 @@ fn confirm(prompt: &str, default_yes: bool) -> bool {
     } else {
         ans == "y" || ans == "yes"
     }
-}
-
-/// Installs the `PreToolUse` command-rewriting hook for Antigravity (`agy`) or Claude Code.
-pub fn apply_hook(home: &Path, target: AgentTarget, dry_run: bool) -> io::Result<InitOutcome> {
-    match target {
-        AgentTarget::Agy => apply_hook_agy(home, dry_run),
-        AgentTarget::Claude => apply_hook_claude(home, dry_run),
-        _ => Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "agent does not support PreToolUse hooks",
-        )),
-    }
-}
-
-fn apply_hook_agy(home: &Path, dry_run: bool) -> io::Result<InitOutcome> {
-    let plugin_dir = home
-        .join(".gemini")
-        .join("config")
-        .join("plugins")
-        .join("tokrim");
-    let hooks_path = plugin_dir.join("hooks.json");
-    let plugin_path = plugin_dir.join("plugin.json");
-
-    if hooks_path.exists()
-        && fs::read_to_string(&hooks_path)
-            .map(|c| c.contains("tkr hook antigravity"))
-            .unwrap_or(false)
-    {
-        return Ok(InitOutcome::AlreadyPresent(hooks_path));
-    }
-    if dry_run {
-        return Ok(InitOutcome::WouldModify(hooks_path));
-    }
-
-    fs::create_dir_all(&plugin_dir)?;
-    let plugin_json = json!({
-        "name": "tokrim",
-        "version": env!("CARGO_PKG_VERSION"),
-        "description": "Antigravity plugin for transparent gh, curl, and wget compaction using tkr"
-    });
-    let hooks_json = json!({
-        "tokrim-rewrite": {
-            "enabled": true,
-            "PreToolUse": [{
-                "matcher": "run_command",
-                "hooks": [{
-                    "type": "command",
-                    "command": "tkr hook antigravity",
-                    "timeout": 5
-                }]
-            }]
-        }
-    });
-    fs::write(
-        &plugin_path,
-        serde_json::to_string_pretty(&plugin_json)? + "\n",
-    )?;
-    fs::write(
-        &hooks_path,
-        serde_json::to_string_pretty(&hooks_json)? + "\n",
-    )?;
-    Ok(InitOutcome::Created(hooks_path))
-}
-
-fn apply_hook_claude(home: &Path, dry_run: bool) -> io::Result<InitOutcome> {
-    let claude_dir = home.join(".claude");
-    let settings_path = claude_dir.join("settings.json");
-
-    let mut root: Value = if settings_path.exists() {
-        let raw = fs::read_to_string(&settings_path)?;
-        if raw.trim().is_empty() {
-            json!({})
-        } else {
-            serde_json::from_str(&raw).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
-        }
-    } else {
-        json!({})
-    };
-
-    let already = root
-        .get("hooks")
-        .and_then(|h| h.get("PreToolUse"))
-        .and_then(Value::as_array)
-        .is_some_and(|arr| {
-            arr.iter()
-                .any(|entry| entry.to_string().contains("tkr hook claude"))
-        });
-
-    if already {
-        return Ok(InitOutcome::AlreadyPresent(settings_path));
-    }
-    if dry_run {
-        return Ok(InitOutcome::WouldModify(settings_path));
-    }
-
-    let obj = root.as_object_mut().ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            "settings.json must be an object",
-        )
-    })?;
-    let hooks_obj = obj
-        .entry("hooks")
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "hooks must be an object"))?;
-    let pre_arr = hooks_obj
-        .entry("PreToolUse")
-        .or_insert_with(|| json!([]))
-        .as_array_mut()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "PreToolUse must be an array"))?;
-
-    pre_arr.push(json!({
-        "matcher": "Bash",
-        "hooks": [{
-            "type": "command",
-            "command": "tkr hook claude"
-        }]
-    }));
-
-    fs::create_dir_all(&claude_dir)?;
-    fs::write(&settings_path, serde_json::to_string_pretty(&root)? + "\n")?;
-    Ok(if settings_path.exists() {
-        InitOutcome::Appended(settings_path)
-    } else {
-        InitOutcome::Created(settings_path)
-    })
 }
 
 /// Idempotently creates or appends `tkr` rules for `target` under `home`.
