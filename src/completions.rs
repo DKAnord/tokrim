@@ -6,7 +6,7 @@
 const BASH_COMPLETION: &str = r#"_tkr_completions() {
     local cur="${COMP_WORDS[COMP_CWORD]}"
     if [[ ${COMP_CWORD} -eq 1 ]]; then
-        COMPREPLY=( $(compgen -W "gh glab curl wget pipe init doctor stats hook completions --help --version" -- "${cur}") )
+        COMPREPLY=( $(compgen -W "gh glab kubectl curl wget pipe init doctor stats hook completions --help --version" -- "${cur}") )
     elif [[ ${COMP_WORDS[1]} == "pipe" ]]; then
         COMPREPLY=( $(compgen -W "--json --html --md --markdown --log --diff --list --help" -- "${cur}") )
     elif [[ ${COMP_WORDS[1]} == "init" ]]; then
@@ -24,6 +24,7 @@ _tkr() {
   subcommands=(
     'gh:Wrap GitHub CLI commands'
     'glab:Wrap GitLab CLI commands'
+    'kubectl:Wrap Kubernetes CLI commands'
     'curl:Wrap curl HTTP requests'
     'wget:Wrap wget HTTP requests'
     'pipe:Auto-compact stdin from scripts'
@@ -38,7 +39,7 @@ compdef _tkr tkr
 "#;
 
 const FISH_COMPLETION: &str = r#"complete -c tkr -f
-complete -c tkr -n '__fish_use_subcommand' -a 'gh glab curl wget pipe init doctor stats hook completions'
+complete -c tkr -n '__fish_use_subcommand' -a 'gh glab kubectl curl wget pipe init doctor stats hook completions'
 complete -c tkr -n '__fish_seen_subcommand_from pipe' -l json -l html -l md -l log -l diff -l list
 complete -c tkr -n '__fish_seen_subcommand_from init' -l all -l agy -l claude -l codex -l opencode -l cursor -l windsurf -l project -l hook -l code-mode -l yes -l dry-run
 complete -c tkr -n '__fish_seen_subcommand_from completions' -a 'bash zsh fish powershell'
@@ -46,7 +47,7 @@ complete -c tkr -n '__fish_seen_subcommand_from completions' -a 'bash zsh fish p
 
 const POWERSHELL_COMPLETION: &str = r#"Register-ArgumentCompleter -Native -CommandName tkr -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
-    @('gh', 'glab', 'curl', 'wget', 'init', 'stats', 'completions', '--help', '--version') |
+    @('gh', 'glab', 'kubectl', 'curl', 'wget', 'init', 'stats', 'completions', '--help', '--version') |
         Where-Object { $_ -like "$wordToComplete*" } |
         ForEach-Object { [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_) }
 }

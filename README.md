@@ -1,6 +1,6 @@
 # tokrim (`tkr`)
 
-**Strip noise from `gh`, `glab`, `curl`, and `wget` output before your AI coding agent reads it.**
+**Strip noise from `gh`, `glab`, `kubectl`, `curl`, and `wget` output before your AI coding agent reads it.**
 
 [![CI](https://github.com/devxdh/tokrim/actions/workflows/ci.yml/badge.svg)](https://github.com/devxdh/tokrim/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/devxdh/tokrim)](https://github.com/devxdh/tokrim/releases)
@@ -14,7 +14,7 @@
 
 When an AI agent runs `gh run view --log`, `gh pr view`, `gh api`, or `curl`, most of what comes back is noise: website navbars, `<script>` tags, base64 images, bot footers, RFC3339 timestamps, and null JSON fields.
 
-`tkr` is a small, single-binary Rust proxy that sits in front of `gh`, `glab`, `curl`, and `wget`. It cleans output locally using fixed format rules—while keeping code blocks, error traces, valid JSON, and exit codes intact, and saving the raw output to disk if the agent ever needs to `grep` something back.
+`tkr` is a small, single-binary Rust proxy that sits in front of `gh`, `glab`, `kubectl`, `curl`, and `wget`. It cleans output locally using fixed format rules—while keeping code blocks, error traces, valid JSON, and exit codes intact, and saving the raw output to disk if the agent ever needs to `grep` something back.
 
 ---
 
@@ -138,11 +138,11 @@ Measured on live GitHub repos and web pages (see [REPORT.md](./REPORT.md) for th
 | Tool / Command | Pipeline | What `tkr` Does |
 | :--- | :--- | :--- |
 | `gh pr view/comment`, `gh issue view/comment`, `gh release view`, `gh repo view`, `glab mr/issue/release/repo view` | **Markdown** | Keeps fenced code blocks (` ``` ` / `~~~`) as-is; strips HTML comments, `<svg>`, `<picture>`, base64 images, and badge tables; opens `<details><summary>` blocks. |
-| `gh run view --log` / `--log-failed`, `glab ci trace` | **CI Logs** | Strips ANSI colors, RFC3339 timestamps, and `##[group]` markers; groups `<job>\t<step>\t` lines under one header per step; collapses duplicate lines into `(xN)`. |
-| `gh api`, `gh ... --json`, `glab api`, `glab ... -F json`, HTTP JSON | **JSON** | Drops `null`, empty strings/arrays/objects, and noisy GitHub/GitLab boilerplate (`*_url`, `avatar_url`, `_links`, duplicated PR repos). Keeps `stdout` valid JSON even above 32 KB by structurally trimming oversized arrays. |
+| `gh run view --log` / `--log-failed`, `glab ci trace`, `kubectl logs` / `describe` | **CI & Pod Logs** | Strips ANSI colors, RFC3339 timestamps, and `##[group]` markers; groups `<job>\t<step>\t` lines under one header per step; collapses duplicate lines into `(xN)`. |
+| `gh api`, `gh ... --json`, `glab api`, `kubectl get -o json`, HTTP JSON | **JSON** | Drops `null`, empty strings/arrays/objects, and noisy GitHub/GitLab/Kubernetes boilerplate (`*_url`, `avatar_url`, `_links`, `managedFields`, `last-applied-configuration`, duplicated PR repos). Keeps `stdout` valid JSON even above 32 KB by structurally trimming oversized arrays. |
 | `curl`, `wget -O-` (HTML) | **HTML** | Isolates `<main>`/`<article>` when present; drops `<script>`, `<style>`, `<nav>`, `<footer>`, `<aside>`, `<svg>`; converts headings, lists, links, tables, and `<pre><code class="language-...">` blocks to Markdown. |
 | `gh pr diff`, `glab mr diff` | **Diff** | Replaces lockfile (`Cargo.lock`, `package-lock.json`, `yarn.lock`, etc.) and generated/minified (`*.min.js`, `*.snap`, `*.pb.go`, `*.map`) hunks with one-line summaries; keeps source diffs intact. |
-| `gh pr/issue/run/release list`, `gh pr checks`, `gh search ...`, `glab mr/issue/ci/release list` | **List** | Collapses tab padding into ` \| `-separated columns, trims `YYYY-MM-DDTHH:MM:SSZ` timestamps to `YYYY-MM-DD`, and summarizes passing `gh pr checks` while keeping failing rows. |
+| `gh`/`glab` lists, `gh pr checks`, `gh search`, `kubectl get`/`events`/`top` | **List** | Collapses tab or multi-space padding into ` \| `-separated columns, trims `YYYY-MM-DDTHH:MM:SSZ` timestamps to `YYYY-MM-DD`, and summarizes passing `gh pr checks` while keeping failing rows. |
 | `<cmd> \| tkr pipe` | **Auto-sniff** | Detects JSON, HTML, diffs, CI logs, or Markdown from `stdin` (or accepts `--json`, `--html`, `--md`, `--log`, `--diff`, `--list`). |
 
 ---

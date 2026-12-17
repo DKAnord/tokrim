@@ -50,7 +50,9 @@ fn main() {
     }
 
     let Some((tool, args)) = router::parse_invocation(&argv) else {
-        eprintln!("Usage: tkr <gh|glab|curl|wget|pipe|init|doctor|stats|completions> [args...]");
+        eprintln!(
+            "Usage: tkr <gh|glab|kubectl|curl|wget|pipe|init|doctor|stats|completions> [args...]"
+        );
         exit(2);
     };
 
@@ -220,13 +222,14 @@ fn exit_code_from_status(status: ExitStatus) -> i32 {
 /// Prints top-level `tkr --help` usage text.
 fn print_help() {
     println!(
-        "tkr {} — trim noisy gh, glab, curl, and wget output for AI coding agents\n\n\
+        "tkr {} — trim noisy gh, glab, kubectl, curl, and wget output for AI coding agents\n\n\
          Usage:\n  \
-           tkr <gh|glab|curl|wget> [args...]\n  \
+           tkr <gh|glab|kubectl|curl|wget> [args...]\n  \
            tkr <COMMAND>\n\n\
          Commands:\n  \
            gh           Wrap GitHub CLI (pr/issue/run/api/diff/list/checks)\n  \
            glab         Wrap GitLab CLI (mr/issue/ci/api/release/repo)\n  \
+           kubectl      Wrap Kubernetes CLI (get/describe/logs/events/top)\n  \
            curl         Wrap curl HTTP requests (HTML/JSON)\n  \
            wget         Wrap wget stdout requests (-O- / -qO-)\n  \
            pipe         Auto-compact stdin from scripts (JSON/HTML/Diff/Logs/MD)\n  \

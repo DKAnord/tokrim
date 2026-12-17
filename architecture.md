@@ -6,8 +6,9 @@
 
 1. **GitHub CLI (`gh`)**: `api`, `pr view/comment/diff/list/checks`, `issue view/comment/list`, `run view/list`, `release view/list`, `repo view`, `search issues/prs/code/repos`, and `--json` outputs.
 2. **GitLab CLI (`glab`)**: `api`, `mr view/diff/list/note`, `issue view/list/note`, `ci trace/list/status`, `release view/list`, `repo view`, and `-F json` / `--output json` outputs.
-3. **HTTP fetches (`curl` & `wget`)**: HTML web pages, docs, and JSON APIs (`wget` when writing to stdout via `-O-` / `-qO-`).
-4. **Script pipes (`tkr pipe`)**: Auto-detects (or takes explicit flags for) JSON, HTML, diffs, CI logs, lists, or Markdown from `stdin`.
+3. **Kubernetes CLI (`kubectl`)**: read-only `get`, `describe`, `logs` (without `-f`), `events`, `top`, `api-resources`, and `-o json` outputs.
+4. **HTTP fetches (`curl` & `wget`)**: HTML web pages, docs, and JSON APIs (`wget` when writing to stdout via `-O-` / `-qO-`).
+5. **Script pipes (`tkr pipe`)**: Auto-detects (or takes explicit flags for) JSON, HTML, diffs, CI logs, lists, or Markdown from `stdin`.
 
 `tkr` preserves exit codes, signals, `stdin`, `stderr`, code blocks, and valid JSON on `stdout`, while writing large raw outputs to private `.raw` files on disk for `grep`/`head` recovery.
 
@@ -79,6 +80,9 @@ src/
 | `glab` | `mr/issue/ci/release list` | — | `List` |
 | `glab` | `ci trace` | — | `Logs` |
 | `glab` | `mr/issue/release/repo view` | — | `Markdown` |
+| `kubectl` | `get`, `events`, etc. with `-o json` | — | `Json(JsonProfile::Kubernetes)` |
+| `kubectl` | `logs` (non-`-f`), `describe` | — | `Logs` |
+| `kubectl` | `get`, `events`, `top`, `api-resources` | — | `List` |
 | `curl` / `wget` | HTTP fetch (strips `HTTP/...` headers if `curl -i`) | Starts with `{` or `[` | `Json(JsonProfile::Generic)` |
 | `curl` / `wget` | HTTP fetch | Contains `<!doctype`, `<html`, `<head`, `<body`, `<main`, `<article`, `<div` | `Html` |
 | Any | Non-UTF8 or unrecognized | — | `Passthrough` |

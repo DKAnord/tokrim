@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::runner;
 
 const RULE_BLOCK: &str = "\
-- **TKR for GitHub, GitLab & HTTP:** Always prefix `gh` (`pr view/comment/diff/list/checks`, `issue view/comment/list`, `run view/list`, `api`), `glab` (`mr view/diff/list`, `issue view/list`, `ci trace/list`, `api`), `curl`, and `wget` with `tkr` instead of `rtk` or bare commands (`tkr gh ...`, `tkr glab ...`, `tkr curl ...`, `tkr wget ...`). Never chain `rtk` and `tkr` together.\n\
+- **TKR for GitHub, GitLab, Kubernetes & HTTP:** Always prefix `gh` (`pr view/comment/diff/list/checks`, `issue view/comment/list`, `run view/list`, `api`), `glab` (`mr view/diff/list`, `issue view/list`, `ci trace/list`, `api`), `kubectl` (`get`, `describe`, `logs`, `events`, `top`), `curl`, and `wget` with `tkr` instead of `rtk` or bare commands (`tkr gh ...`, `tkr glab ...`, `tkr kubectl ...`, `tkr curl ...`, `tkr wget ...`). Never chain `rtk` and `tkr` together.\n\
 - **TKR Pipe for Scripts:** When a Python/Node script or command prints large raw JSON, HTML, diffs, or logs, pipe it through `| tkr pipe`.\n\
 - **TKR Raw Recovery:** When `tkr` prints `[tkr: compacted ... | raw: /path/to/file.raw]`, inspect that `.raw` file locally with `grep` or `head` instead of re-running the command.\n";
 
@@ -623,7 +623,7 @@ fn run_project_init(
 pub fn run_doctor() -> i32 {
     println!("tkr {} doctor\n", env!("CARGO_PKG_VERSION"));
     println!("Upstream binaries in PATH:");
-    for tool in ["gh", "glab", "curl", "wget"] {
+    for tool in ["gh", "glab", "kubectl", "curl", "wget"] {
         match runner::find_upstream_binary(tool) {
             Some(p) => println!("  [ok]    {:<5} -> {}", tool, p.display()),
             None => println!("  [miss]  {:<5} not found in PATH", tool),

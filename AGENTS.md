@@ -47,7 +47,7 @@ install.sh / install.ps1    # SHA-256 verified installers for Linux/macOS and Wi
 ## 2. Core Contracts (Non-Negotiable Invariants)
 
 1. **Allowlist Over Denylist (`src/router.rs`)**
-   - Only compact explicitly allowlisted `gh` subcommands (`api`, `pr view/comment/diff/list/checks`, `issue view/comment/list`, `run view/list`, `release view/list`, `repo view`, `search issues/prs/code/repos`), `glab` subcommands (`api`, `mr view/diff/list/note`, `issue view/list/note`, `ci trace/list/status`, `release view/list`, `repo view`), and `curl`/`wget` (`-O-`/`-qO-`) HTML/JSON outputs.
+   - Only compact explicitly allowlisted `gh` subcommands (`api`, `pr view/comment/diff/list/checks`, `issue view/comment/list`, `run view/list`, `release view/list`, `repo view`, `search issues/prs/code/repos`), `glab` subcommands (`api`, `mr view/diff/list/note`, `issue view/list/note`, `ci trace/list/status`, `release view/list`, `repo view`), `kubectl` read-only subcommands (`get`, `describe`, `logs`, `events`, `top`, `api-resources`, `cluster-info` without `-f`/`--watch`/`-o yaml`/`jsonpath`), and `curl`/`wget` (`-O-`/`-qO-`) HTML/JSON outputs.
    - Always pass through untouched on `TOKRIM_BYPASS=1`, regular-file `stdout` redirects (`> file` via `S_ISREG`), `--jq`/`--template`/`-o`/`-O`/`-I`/`--web`, non-UTF8 binary payloads, and streams exceeding `MAX_CAPTURE_BYTES` (`32 MB` in `src/runner.rs`).
 
 2. **Valid JSON on `stdout` (`src/main.rs`, `src/spill.rs`, `src/transformer/json.rs`)**

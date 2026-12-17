@@ -758,7 +758,7 @@ fn cli_supports_version_help_and_completions() {
     let help = Command::new(tkr_bin).arg("--help").output().unwrap();
     assert!(help.status.success());
     let help_out = String::from_utf8_lossy(&help.stdout);
-    assert!(help_out.contains("Usage:") && help_out.contains("tkr <gh|glab|curl|wget>"));
+    assert!(help_out.contains("Usage:") && help_out.contains("tkr <gh|glab|kubectl|curl|wget>"));
 
     let comp = Command::new(tkr_bin)
         .args(["completions", "bash"])
@@ -1469,4 +1469,163 @@ fn json_gitlab_compacts_description_and_strips_boilerplate() {
     assert!(!desc.contains("<!-- bot-meta -->"));
     assert!(desc.contains("### Details"));
     assert!(desc.contains("Fixed token refresh."));
+}
+
+#[test]
+fn router_and_hook_support_kubectl_allowlist_and_bypass_rules() {
+    use tokrim::hook::rewrite_command;
+
+    assert_eq!(
+        parse_invocation(&s(&["tkr", "kubectl", "get", "pods", "-n", "prod"])),
+        Some((TargetTool::Kubectl, s(&["get", "pods", "-n", "prod"])))
+    );
+    assert_eq!(
+        parse_invocation(&s(&["kubectl", "logs", "my-pod"])),
+        Some((TargetTool::Kubectl, s(&["logs", "my-pod"])))
+    );
+
+    // Streaming, interactive, mutating, and custom-format commands stay bypassed
+    assert!(should_bypass(
+        TargetTool::Kubectl,
+        &s(&["logs", "-f", "my-pod"])
+    ));
+    assert!(should_bypass(
+        TargetTool::Kubectl,
+        &s(&["get", "pods", "--watch"])
+    ));
+    assert!(should_bypass(
+        TargetTool::Kubectl,
+        &s(&["exec", "-it", "my-pod", "--", "sh"])
+    ));
+    assert!(should_bypass(
+        TargetTool::Kubectl,
+        &s(&["apply", "-f", "deploy.yaml"])
+    ));
+    assert!(should_bypass(
+        TargetTool::Kubectl,
+        &s(&["get", "pods", "-o", "yaml"])
+    ));
+    assert!(should_bypass(
+        TargetTool::Kubectl,
+        &s(&["get", "pods", "-o", "jsonpath={.items[*].metadata.name}"])
+    ));
+
+    // Read-only allowlisted commands are compacted
+    assert!(!should_bypass(
+        TargetTool::Kubectl,
+        &s(&["-n", "kube-system", "get", "pods", "-o", "json"])
+    ));
+    assert!(!should_bypass(
+        TargetTool::Kubectl,
+        &s(&["describe", "pod", "api-123"])
+    ));
+    assert!(!should_bypass(
+        TargetTool::Kubectl,
+        &s(&["logs", "api-123", "--tail=200"])
+    ));
+
+    assert_eq!(
+        select_pipeline(
+            TargetTool::Kubectl,
+            &s(&["get", "pods", "-o", "json"]),
+            b"{}"
+        ),
+        Pipeline::Json(JsonProfile::Kubernetes)
+    );
+    assert_eq!(
+        select_pipeline(TargetTool::Kubectl, &s(&["logs", "api-123"]), b"log line"),
+        Pipeline::Logs
+    );
+    assert_eq!(
+        select_pipeline(
+            TargetTool::Kubectl,
+            &s(&["get", "pods", "-A"]),
+            b"NAMESPACE   NAME\n"
+        ),
+        Pipeline::List
+    );
+
+    assert_eq!(
+        rewrite_command("kubectl get pods -n default").as_deref(),
+        Some("tkr kubectl get pods -n default")
+    );
+    assert_eq!(rewrite_command("kubectl logs -f api-123"), None);
+    assert_eq!(rewrite_command("kubectl exec -it api-123 -- sh"), None);
+}
+
+#[test]
+fn json_kubernetes_strips_managed_fields_and_last_applied_annotation() {
+    use serde_json::{Value, json};
+
+    let raw = serde_json::to_vec(&json!({
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {
+            "name": "web-0",
+            "namespace": "prod",
+            "uid": "1234-5678",
+            "resourceVersion": "99999",
+            "generation": 2,
+            "labels": {"app": "web"},
+            "annotations": {
+                "kubectl.kubernetes.io/last-applied-configuration": "{\"huge\":\"manifest\"}",
+                "prometheus.io/scrape": "true"
+            },
+            "managedFields": [
+                {"manager": "kubectl-client-side-apply", "operation": "Update", "fieldsV1": {"a": 1}}
+            ]
+        },
+        "status": {
+            "phase": "Running"
+        }
+    }))
+    .unwrap();
+
+    let ctx = TransformContext {
+        tool: "kubectl",
+        args: &s(&["get", "pod", "web-0", "-o", "json"]),
+    };
+    let res = JsonTransformer {
+        profile: JsonProfile::Kubernetes,
+    }
+    .transform(&raw, &ctx);
+    assert!(res.compacted);
+
+    let parsed: Value = serde_json::from_slice(&res.output).unwrap();
+    assert_eq!(parsed["metadata"]["name"], "web-0");
+    assert_eq!(parsed["metadata"]["namespace"], "prod");
+    assert_eq!(parsed["metadata"]["labels"]["app"], "web");
+    assert_eq!(
+        parsed["metadata"]["annotations"]["prometheus.io/scrape"],
+        "true"
+    );
+    assert!(
+        parsed["metadata"]["annotations"]
+            .get("kubectl.kubernetes.io/last-applied-configuration")
+            .is_none()
+    );
+    assert!(parsed["metadata"].get("managedFields").is_none());
+    assert!(parsed["metadata"].get("uid").is_none());
+    assert!(parsed["metadata"].get("resourceVersion").is_none());
+    assert_eq!(parsed["status"]["phase"], "Running");
+}
+
+#[test]
+fn list_compacts_kubectl_space_padded_tables_losslessly() {
+    use tokrim::transformer::list::ListTransformer;
+
+    let raw = "\
+NAME                          READY   STATUS             RESTARTS        AGE\n\
+web-deployment-7d9f8b-abcde   1/1     Running            0               5d\n\
+worker-0                      0/1     CrashLoopBackOff   4 (12m ago)     1h\n";
+    let ctx = TransformContext {
+        tool: "kubectl",
+        args: &s(&["get", "pods"]),
+    };
+    let res = ListTransformer.transform(raw.as_bytes(), &ctx);
+    let out = String::from_utf8(res.output).unwrap();
+    assert!(res.compacted);
+    assert!(out.len() < raw.len());
+    assert!(out.contains("NAME | READY | STATUS | RESTARTS | AGE\n"));
+    assert!(out.contains("worker-0 | 0/1 | CrashLoopBackOff | 4 (12m ago) | 1h\n"));
 }

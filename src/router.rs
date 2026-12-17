@@ -11,6 +11,7 @@ use std::path::Path;
 pub enum TargetTool {
     Gh,
     Glab,
+    Kubectl,
     Curl,
     Wget,
     Unknown,
@@ -22,6 +23,7 @@ impl TargetTool {
         match self {
             TargetTool::Gh => "gh",
             TargetTool::Glab => "glab",
+            TargetTool::Kubectl => "kubectl",
             TargetTool::Curl => "curl",
             TargetTool::Wget => "wget",
             TargetTool::Unknown => "unknown",
@@ -32,6 +34,7 @@ impl TargetTool {
         match name {
             "gh" => TargetTool::Gh,
             "glab" => TargetTool::Glab,
+            "kubectl" => TargetTool::Kubectl,
             "curl" => TargetTool::Curl,
             "wget" => TargetTool::Wget,
             _ => TargetTool::Unknown,
@@ -47,6 +50,8 @@ pub enum JsonProfile {
     /// Strips GitLab REST/GraphQL boilerplate (`avatar_url`, `gravatar_id`, `_links`, empty `time_stats`)
     /// and cleans `"description"` and `"body"` Markdown.
     GitLab,
+    /// Strips Kubernetes `managedFields`, `last-applied-configuration` annotation, and empty fields.
+    Kubernetes,
     /// Prunes empty values and collapses repeated spaces in strings.
     Generic,
 }
@@ -73,9 +78,11 @@ pub fn parse_invocation(argv: &[String]) -> Option<(TargetTool, Vec<String>)> {
     let bin_name = raw_name.strip_suffix(".exe").unwrap_or(raw_name);
 
     match TargetTool::from_name(bin_name) {
-        TargetTool::Gh | TargetTool::Glab | TargetTool::Curl | TargetTool::Wget => {
-            Some((TargetTool::from_name(bin_name), argv[1..].to_vec()))
-        }
+        TargetTool::Gh
+        | TargetTool::Glab
+        | TargetTool::Kubectl
+        | TargetTool::Curl
+        | TargetTool::Wget => Some((TargetTool::from_name(bin_name), argv[1..].to_vec())),
         TargetTool::Unknown => {
             let second = argv.get(1)?;
             let tool = TargetTool::from_name(second.as_str());
@@ -127,6 +134,39 @@ pub fn should_bypass(tool: TargetTool, args: &[String]) -> bool {
                 }
             }
             !is_glab_allowlisted(args)
+        }
+        TargetTool::Kubectl => {
+            for (idx, arg) in args.iter().enumerate() {
+                if matches!(
+                    arg.as_str(),
+                    "-f" | "--follow"
+                        | "-w"
+                        | "--watch"
+                        | "--watch-only"
+                        | "-i"
+                        | "--stdin"
+                        | "-t"
+                        | "--tty"
+                        | "--help"
+                        | "-h"
+                        | "--version"
+                ) || arg.starts_with("--template=")
+                    || arg == "--template"
+                    || arg.starts_with("--raw=")
+                    || arg == "--raw"
+                {
+                    return true;
+                }
+                if let Some(fmt) = kubectl_output_format(args, idx, arg)
+                    && (fmt == "yaml"
+                        || fmt.starts_with("jsonpath")
+                        || fmt.starts_with("go-template")
+                        || fmt.starts_with("custom-columns"))
+                {
+                    return true;
+                }
+            }
+            !is_kubectl_allowlisted(args)
         }
         TargetTool::Curl => args.iter().any(|arg| {
             if matches!(
@@ -206,6 +246,73 @@ pub(crate) fn gh_positional_subcommands(args: &[String]) -> (&str, &str) {
         }
     }
     (first, second)
+}
+
+/// Extracts the `-o <fmt>` / `--output=<fmt>` value when `arg` is an output flag.
+fn kubectl_output_format<'a>(args: &'a [String], idx: usize, arg: &'a str) -> Option<&'a str> {
+    if arg == "-o" || arg == "--output" {
+        return args.get(idx + 1).map(String::as_str);
+    }
+    if let Some(rest) = arg.strip_prefix("--output=") {
+        return Some(rest);
+    }
+    if let Some(rest) = arg.strip_prefix("-o")
+        && !rest.is_empty()
+    {
+        return Some(rest);
+    }
+    None
+}
+
+/// Extracts the first positional subcommand from `kubectl` arguments (e.g. `"get"`, `"logs"`).
+fn kubectl_positional_subcommand(args: &[String]) -> &str {
+    let mut skip_next = false;
+    for arg in args {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if arg.starts_with('-') {
+            if matches!(
+                arg.as_str(),
+                "-n" | "--namespace"
+                    | "-c"
+                    | "--container"
+                    | "--context"
+                    | "--cluster"
+                    | "--user"
+                    | "--kubeconfig"
+                    | "-s"
+                    | "--server"
+                    | "-o"
+                    | "--output"
+                    | "-l"
+                    | "--selector"
+                    | "--field-selector"
+                    | "--tail"
+                    | "--since"
+                    | "--since-time"
+                    | "--sort-by"
+                    | "--chunk-size"
+                    | "--request-timeout"
+                    | "-v"
+                    | "--v"
+            ) {
+                skip_next = true;
+            }
+            continue;
+        }
+        return arg.as_str();
+    }
+    ""
+}
+
+/// Returns true when the `kubectl` subcommand is a read-only command on `tkr`'s allowlist.
+fn is_kubectl_allowlisted(args: &[String]) -> bool {
+    matches!(
+        kubectl_positional_subcommand(args),
+        "get" | "describe" | "logs" | "events" | "top" | "api-resources" | "cluster-info"
+    )
 }
 
 /// Returns true when the `glab` subcommand is on `tkr`'s compaction allowlist.
@@ -356,6 +463,24 @@ pub fn select_pipeline(tool: TargetTool, args: &[String], payload: &[u8]) -> Pip
                 return Pipeline::Markdown;
             }
             Pipeline::Passthrough
+        }
+        TargetTool::Kubectl => {
+            let cmd = kubectl_positional_subcommand(args);
+            let output_fmt = args
+                .iter()
+                .enumerate()
+                .find_map(|(idx, arg)| kubectl_output_format(args, idx, arg));
+            if output_fmt == Some("json") {
+                return Pipeline::Json(JsonProfile::Kubernetes);
+            }
+            if output_fmt.is_some_and(|fmt| fmt == "yaml") {
+                return Pipeline::Passthrough;
+            }
+            match cmd {
+                "logs" | "describe" => Pipeline::Logs,
+                "get" | "events" | "top" | "api-resources" => Pipeline::List,
+                _ => Pipeline::Passthrough,
+            }
         }
         TargetTool::Curl | TargetTool::Wget => {
             let body = strip_http_headers_if_present(payload);
