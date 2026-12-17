@@ -1,4 +1,5 @@
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use tokrim::spill::{SpillConfig, maybe_spill, prune_expired};
 
