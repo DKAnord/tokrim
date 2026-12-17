@@ -124,6 +124,15 @@ fn compact_value(val: &mut Value, profile: JsonProfile) {
                 if profile == JsonProfile::GitLab && is_gitlab_noise_key(&key) {
                     continue;
                 }
+                if profile == JsonProfile::Kubernetes && is_k8s_noise_key(&key) {
+                    continue;
+                }
+                if profile == JsonProfile::Kubernetes
+                    && key == "annotations"
+                    && let Value::Object(ref mut ann) = child
+                {
+                    ann.remove("kubectl.kubernetes.io/last-applied-configuration");
+                }
                 if profile == JsonProfile::GitHub
                     && key == "body"
                     && let Value::String(ref mut s) = child
@@ -194,6 +203,15 @@ fn compact_embedded_repo(branch_map: &mut serde_json::Map<String, Value>) {
             }
         }
     }
+}
+
+/// Returns true for Kubernetes boilerplate metadata fields that bloat AI context
+/// (`managedFields`, `selfLink`, `uid`, `resourceVersion`, `generation`).
+fn is_k8s_noise_key(key: &str) -> bool {
+    matches!(
+        key,
+        "managedFields" | "selfLink" | "uid" | "resourceVersion" | "generation"
+    )
 }
 
 /// Returns true for GitLab API avatar and hypermedia boilerplate keys.
