@@ -22,23 +22,31 @@ src/
   lib.rs                    # Library crate root exposing all modules for integration tests
   main.rs                   # CLI entrypoint, built-in commands, `run_proxy`, `run_pipe`, `apply_pipeline`
   runner.rs                 # `$PATH` upstream lookup, `fstat` redirect check, 32 MB streaming capture
-  router.rs                 # Allowlist routing (`gh`, `glab`, `curl`, `wget`), `tkr pipe` sniffer, and payload sniffing
+  router.rs                 # Core routing (`parse_invocation`, `should_bypass`, `select_pipeline`, `sniff_pipe_pipeline`)
+  router/tools.rs           # Tool-specific flag parsers and allowlists (`gh`, `glab`, `kubectl`, `curl`, `wget`)
   spill.rs                  # 0700/0600 raw log persistence, 24h TTL cleanup, error-focused Tier-2 cap
   stats.rs                  # Append-only savings log (`stats.tsv`) and `tkr stats` summary
-  init.rs                   # `tkr init` (global & `--project` AGENTS.md) and `tkr doctor`
+  init.rs                   # `tkr init` (global & `--project` rules, `--code-mode`) and `tkr doctor`
+  init/hooks.rs             # `PreToolUse` hook installers for Antigravity (`agy`) and Claude Code
   hook.rs                   # `tkr hook` (`PreToolUse` rewriting for Antigravity & Claude Code)
   completions.rs            # Static shell completion scripts (bash, zsh, fish, powershell)
-  transformer.rs            # `Transformer` trait, `TransformContext`, `TransformResult`
+  transformer.rs            # `Transformer` trait, `TransformContext`, `TransformResult`, shared helpers
   transformer/
+    describe.rs             # `kubectl describe` cleaner (KV padding, `<none>`/`last-applied` omission, Events tables)
     markdown.rs             # GitHub/GitLab PR, MR, issue, and release Markdown cleaner (code-fence-aware)
-    logs.rs                 # CI log cleaner (`job\tstep\t` grouping, ANSI/timestamp/group stripping)
-    json.rs                 # Structural JSON cleaner (`gh api`, `glab api`, `--json`, search APIs) + array cap
-    html.rs                 # Readability-lite HTML-to-Markdown cleaner (`<main>`/`<article>`, tables, SPA fallback)
+    logs.rs                 # CI & pod log cleaner (`job\tstep\t` grouping, ANSI/timestamp/group stripping)
+    json.rs                 # Structural JSON cleaner (`gh`/`glab`/`kubectl`/HTTP) + array cap
+    html.rs                 # Readability-lite HTML-to-Markdown cleaner (`<main>`/`<article>`, tables, code langs)
+    html/entities.rs        # Named/numeric entity decoding, attribute parsing, SPA metadata fallback
     diff.rs                 # `gh pr diff` / `glab mr diff` lockfile & generated-bundle hunk omission
-    list.rs                 # Tabular `gh`/`glab` list and `gh pr checks` compactor
+    list.rs                 # Tabular `gh`/`glab`/`kubectl` list and `gh pr checks` compactor
 tests/
-  tokrim_tests.rs           # Offline unit/fixture tests + `#[ignore]` live `gh`/`curl` tests
-  fixtures/                 # Captured real-world `gh` and `curl` payloads
+  router_and_cli_tests.rs           # Router allowlists, `tkr pipe`, CLI flags, and hook rewriting
+  transformer_text_tests.rs         # Markdown, logs, diff, list, and describe transformers
+  transformer_structured_tests.rs   # JSON and HTML transformers
+  spill_and_init_tests.rs           # Spill persistence, stats, init, hooks, and runner checks
+  live_integration_tests.rs         # `#[ignore]` live network/CLI integration tests
+  fixtures/                         # Captured real-world `gh` and `curl` payloads
 install.sh / install.ps1    # SHA-256 verified installers for Linux/macOS and Windows
 ```
 

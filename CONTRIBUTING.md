@@ -30,19 +30,20 @@ cargo build --release --locked
 | :--- | :--- |
 | `src/main.rs` | CLI entrypoint, built-in subcommands, `run_pipe`, `run_proxy` |
 | `src/runner.rs` | `$PATH` lookup for `gh`/`glab`/`kubectl`/`curl`/`wget`, `fstat` redirect check, 32 MB streaming capture |
-| `src/router.rs` | Allowlist routing (`gh`, `glab`, `kubectl`, `curl`, `wget`), `tkr pipe` content sniffer |
-| `src/transformer.rs` | `Transformer` trait, `TransformContext`, `TransformResult`, shared line helper |
+| `src/router.rs` & `src/router/tools.rs` | Allowlist routing & flag parsers (`gh`, `glab`, `kubectl`, `curl`, `wget`), `tkr pipe` sniffer |
+| `src/transformer.rs` | `Transformer` trait, `TransformContext`, `TransformResult`, shared line/whitespace helpers |
+| `src/transformer/describe.rs` | `kubectl describe` cleaner (KV alignment, `<none>`/`last-applied` omission, Events tables) |
 | `src/transformer/markdown.rs` | GitHub/GitLab PR, MR, issue, and release Markdown cleaner (keeps fenced code blocks intact) |
-| `src/transformer/logs.rs` | CI log cleaner (ANSI/timestamp/`##[group]` stripping, step headers, duplicate collapse) |
+| `src/transformer/logs.rs` | CI & pod log cleaner (ANSI/timestamp/`##[group]` stripping, step headers, duplicate collapse) |
 | `src/transformer/json.rs` | Structural JSON cleaner (`gh`/`glab`/`kubectl`/HTTP) and >32 KB array cap (`cap_json_value`) |
-| `src/transformer/html.rs` | Single-pass HTML-to-Markdown cleaner (`<main>`/`<article>`, tables, code langs, SPA fallback) |
+| `src/transformer/html.rs` & `html/entities.rs` | HTML-to-Markdown cleaner (`<main>`/`<article>`, tables, code langs, entities, SPA fallback) |
 | `src/transformer/diff.rs` | `gh pr diff` / `glab mr diff` lockfile and generated-bundle omission |
 | `src/transformer/list.rs` | `gh`/`glab`/`kubectl` list, `search`, and `gh pr checks` compactor |
 | `src/spill.rs` | Private `.raw` spill persistence (`0700`/`0600`), 24h TTL cleanup, Tier-2 error capping |
 | `src/stats.rs` | Append-only `stats.tsv` tracker (`tkr stats`) |
-| `src/init.rs` & `src/hook.rs` | `tkr init`, `tkr doctor`, and `PreToolUse` command rewriting |
+| `src/init.rs`, `init/hooks.rs`, `hook.rs` | `tkr init`, `tkr doctor`, and `PreToolUse` command rewriting |
 | `src/completions.rs` | Static `bash`, `zsh`, `fish`, and `powershell` completion scripts |
-| `tests/tokrim_tests.rs` | Offline unit/fixture tests + `#[ignore]` live network tests |
+| `tests/*.rs` | Dedicated offline suites (`router_and_cli`, `transformer_text`, `transformer_structured`, `spill_and_init`) + `live_integration_tests` |
 
 ---
 

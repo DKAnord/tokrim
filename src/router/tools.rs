@@ -1,0 +1,209 @@
+//! Tool-specific flag parsers and allowlist predicates for `gh`, `glab`, `kubectl`, `curl`, and `wget`.
+
+/// Extracts the first two positional subcommands from `args`, skipping flags and
+/// flag-value pairs matched by `takes_value`.
+fn two_positional_subcommands(args: &[String], takes_value: fn(&str) -> bool) -> (&str, &str) {
+    let mut first = "";
+    let mut second = "";
+    let mut skip_next = false;
+    for arg in args {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if arg.starts_with('-') {
+            if takes_value(arg.as_str()) {
+                skip_next = true;
+            }
+            continue;
+        }
+        if first.is_empty() {
+            first = arg.as_str();
+        } else {
+            second = arg.as_str();
+            break;
+        }
+    }
+    (first, second)
+}
+
+fn gh_flag_takes_value(flag: &str) -> bool {
+    matches!(
+        flag,
+        "-R" | "--repo" | "-C" | "--hostname" | "-X" | "--method" | "-F" | "-f" | "-H"
+    )
+}
+
+fn glab_flag_takes_value(flag: &str) -> bool {
+    matches!(
+        flag,
+        "-R" | "--repo"
+            | "-g"
+            | "--group"
+            | "-X"
+            | "--method"
+            | "-F"
+            | "--field"
+            | "--output"
+            | "--output-format"
+            | "-H"
+            | "--header"
+            | "-b"
+            | "--branch"
+            | "-p"
+            | "--pipeline-id"
+            | "-P"
+            | "--per-page"
+    )
+}
+
+fn kubectl_flag_takes_value(flag: &str) -> bool {
+    matches!(
+        flag,
+        "-n" | "--namespace"
+            | "-c"
+            | "--container"
+            | "--context"
+            | "--cluster"
+            | "--user"
+            | "--kubeconfig"
+            | "-s"
+            | "--server"
+            | "-o"
+            | "--output"
+            | "-l"
+            | "--selector"
+            | "--field-selector"
+            | "--tail"
+            | "--since"
+            | "--since-time"
+            | "--sort-by"
+            | "--chunk-size"
+            | "--request-timeout"
+            | "-v"
+            | "--v"
+    )
+}
+
+/// Extracts the first two positional subcommands from `gh` arguments (e.g. `("pr", "view")`).
+pub(crate) fn gh_positional_subcommands(args: &[String]) -> (&str, &str) {
+    two_positional_subcommands(args, gh_flag_takes_value)
+}
+
+/// Returns true when the `gh` subcommand is on `tkr`'s compaction allowlist.
+pub(super) fn is_gh_allowlisted(args: &[String]) -> bool {
+    let (cmd, sub) = gh_positional_subcommands(args);
+    matches!(
+        (cmd, sub),
+        ("api", _)
+            | ("pr", "view" | "comment" | "diff" | "list" | "checks")
+            | ("issue", "view" | "comment" | "list")
+            | ("run", "view" | "list")
+            | ("search", "issues" | "prs" | "code" | "repos")
+            | ("release", "view" | "list")
+            | ("repo", "view")
+    )
+}
+
+/// Extracts the first two positional subcommands from `glab` arguments.
+pub(super) fn glab_positional_subcommands(args: &[String]) -> (&str, &str) {
+    two_positional_subcommands(args, glab_flag_takes_value)
+}
+
+/// Returns true when the `glab` subcommand is on `tkr`'s compaction allowlist.
+pub(super) fn is_glab_allowlisted(args: &[String]) -> bool {
+    let (cmd, sub) = glab_positional_subcommands(args);
+    matches!(
+        (cmd, sub),
+        ("api", _)
+            | ("mr", "view" | "diff" | "list" | "note")
+            | ("issue", "view" | "list" | "note")
+            | ("ci", "trace" | "list" | "status")
+            | ("release", "view" | "list")
+            | ("repo", "view")
+    )
+}
+
+/// Extracts the `-o <fmt>` / `--output=<fmt>` value when `arg` is an output flag.
+pub(super) fn kubectl_output_format<'a>(
+    args: &'a [String],
+    idx: usize,
+    arg: &'a str,
+) -> Option<&'a str> {
+    if arg == "-o" || arg == "--output" {
+        return args.get(idx + 1).map(String::as_str);
+    }
+    if let Some(rest) = arg.strip_prefix("--output=") {
+        return Some(rest);
+    }
+    if let Some(rest) = arg.strip_prefix("-o")
+        && !rest.is_empty()
+    {
+        return Some(rest);
+    }
+    None
+}
+
+/// Extracts the first positional subcommand from `kubectl` arguments (e.g. `"get"`, `"logs"`).
+pub(super) fn kubectl_positional_subcommand(args: &[String]) -> &str {
+    two_positional_subcommands(args, kubectl_flag_takes_value).0
+}
+
+/// Returns true when the `kubectl` subcommand is a read-only command on `tkr`'s allowlist.
+pub(super) fn is_kubectl_allowlisted(args: &[String]) -> bool {
+    matches!(
+        kubectl_positional_subcommand(args),
+        "get" | "describe" | "logs" | "events" | "top" | "api-resources" | "cluster-info"
+    )
+}
+
+/// Returns true when `curl` flags write to a file, upload, inspect headers, or print metadata.
+pub(super) fn curl_has_bypass_flag(args: &[String]) -> bool {
+    args.iter().any(|arg| {
+        if matches!(
+            arg.as_str(),
+            "-o" | "--output"
+                | "-O"
+                | "--remote-name"
+                | "-I"
+                | "--head"
+                | "-T"
+                | "--upload-file"
+                | "-w"
+                | "--write-out"
+                | "-h"
+                | "--help"
+                | "-V"
+                | "--version"
+        ) || arg.starts_with("--output=")
+        {
+            return true;
+        }
+        // Handle bundled short flags like `-sI`, `-sLo`, or `-ofile.html`.
+        if arg.starts_with('-') && !arg.starts_with("--") {
+            return arg[1..]
+                .chars()
+                .any(|c| matches!(c, 'o' | 'O' | 'I' | 'T' | 'w'));
+        }
+        false
+    })
+}
+
+/// Returns true when `wget` should bypass compaction (file output, `--spider`, `--help`, `-V`).
+pub(super) fn wget_should_bypass(args: &[String]) -> bool {
+    // Only compact when writing to stdout (`-O-`, `-O -`, `-qO-`, `--output-document=-`).
+    let writes_stdout = args.iter().enumerate().any(|(idx, arg)| {
+        arg == "-O-"
+            || (arg.starts_with('-') && arg.ends_with("O-"))
+            || ((arg == "-O" || arg == "--output-document")
+                && args.get(idx + 1).is_some_and(|next| next == "-"))
+            || arg == "--output-document=-"
+    });
+    let has_bypass_flag = args.iter().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "--spider" | "-h" | "--help" | "-V" | "--version"
+        )
+    });
+    !writes_stdout || has_bypass_flag
+}

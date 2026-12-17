@@ -50,20 +50,24 @@ src/
 ├── lib.rs                  # Library crate root exposing all modules
 ├── main.rs                 # CLI entrypoint, subcommand dispatch, run_pipe, run_proxy, apply_pipeline
 ├── runner.rs               # $PATH binary resolution, fstat check, 32 MB streaming capture
-├── router.rs               # Allowlist routing (gh/curl/wget) and tkr pipe payload sniffer
+├── router.rs               # Core routing, bypass dispatch, and tkr pipe payload sniffer
+├── router/tools.rs         # Tool-specific flag parsers and allowlists (gh/glab/kubectl/curl/wget)
 ├── spill.rs                # 0700/0600 .raw persistence, 24h TTL pruning, Tier-2 error capping
 ├── stats.rs                # Append-only savings log (stats.tsv) and tkr stats summary
-├── init.rs                 # tkr init (global & --project rules, --hook, --code-mode) and tkr doctor
+├── init.rs                 # tkr init (global & --project rules, --code-mode) and tkr doctor
+├── init/hooks.rs           # PreToolUse hook installers for Antigravity and Claude Code
 ├── hook.rs                 # tkr hook <antigravity|claude> PreToolUse command rewriting
 ├── completions.rs          # Static bash/zsh/fish/powershell completion scripts
 ├── transformer.rs          # Transformer trait, TransformContext, TransformResult, shared helpers
 └── transformer/
-    ├── markdown.rs         # GitHub PR/issue/release Markdown cleaner
-    ├── logs.rs             # CI / gh run view --log cleaner
+    ├── describe.rs         # kubectl describe cleaner
+    ├── markdown.rs         # GitHub/GitLab PR/MR/issue/release Markdown cleaner
+    ├── logs.rs             # CI & pod log cleaner
     ├── json.rs             # Structural JSON cleaner + >32 KB array cap
     ├── html.rs             # Single-pass HTML-to-Markdown cleaner
-    ├── diff.rs             # gh pr diff lockfile & generated-bundle omission
-    └── list.rs             # Tabular gh list / checks / search compactor
+    ├── html/entities.rs    # Entity decoding, attribute parsing, and SPA metadata fallback
+    ├── diff.rs             # gh pr diff / glab mr diff lockfile & generated-bundle omission
+    └── list.rs             # Tabular gh/glab/kubectl list and gh pr checks compactor
 ```
 
 ### 3.1 Routing (`src/router.rs`)
