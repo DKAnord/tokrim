@@ -67,6 +67,13 @@ pub fn apply_hook(home: &Path, target: AgentTarget, dry_run: bool) -> io::Result
     }
 }
 
+fn has_hook_command(content: &str, hook_target: &str) -> bool {
+    content.contains(&format!("tkr hook {}", hook_target))
+        || content.contains(&format!("tkr\\\" hook {}", hook_target))
+        || content.contains(&format!("tkr.exe hook {}", hook_target))
+        || content.contains(&format!("tkr.exe\\\" hook {}", hook_target))
+}
+
 fn apply_hook_agy(home: &Path, dry_run: bool) -> io::Result<InitOutcome> {
     let plugin_dir = home
         .join(".gemini")
@@ -78,7 +85,7 @@ fn apply_hook_agy(home: &Path, dry_run: bool) -> io::Result<InitOutcome> {
 
     if hooks_path.exists()
         && fs::read_to_string(&hooks_path)
-            .map(|c| c.contains("tkr hook antigravity"))
+            .map(|c| has_hook_command(&c, "antigravity"))
             .unwrap_or(false)
     {
         return Ok(InitOutcome::AlreadyPresent(hooks_path));
@@ -139,7 +146,7 @@ fn apply_hook_claude(home: &Path, dry_run: bool) -> io::Result<InitOutcome> {
         .and_then(Value::as_array)
         .is_some_and(|arr| {
             arr.iter()
-                .any(|entry| entry.to_string().contains("tkr hook claude"))
+                .any(|entry| has_hook_command(&entry.to_string(), "claude"))
         });
 
     if already {

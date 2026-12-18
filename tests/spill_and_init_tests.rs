@@ -183,7 +183,11 @@ fn init_hook_installs_agy_plugin_and_merges_claude_settings_safely() {
     assert!(matches!(agy_first, InitOutcome::Created(_)));
     let hooks_json =
         fs::read_to_string(tmp.join(".gemini/config/plugins/tokrim/hooks.json")).unwrap();
-    assert!(hooks_json.contains("tkr hook antigravity"));
+    assert!(
+        hooks_json.contains("tkr hook antigravity")
+            || hooks_json.contains("tkr.exe hook antigravity")
+            || hooks_json.contains("tkr.exe\\\" hook antigravity")
+    );
     assert_eq!(
         apply_hook(&tmp, AgentTarget::Agy, false).unwrap(),
         InitOutcome::AlreadyPresent(tmp.join(".gemini/config/plugins/tokrim/hooks.json"))
