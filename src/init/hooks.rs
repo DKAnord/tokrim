@@ -1,12 +1,59 @@
 //! `PreToolUse` hook installers for Antigravity (`agy`) and Claude Code (`claude`).
 
+use std::env;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
 use super::{AgentTarget, InitOutcome};
+use crate::runner;
+
+/// Resolves a stable path to the `tkr` binary for non-interactive `PreToolUse` hooks
+/// (`sh -c ...` on Unix, `cmd /C ...` on Windows), avoiding versioned Cellar symlinks.
+pub fn resolve_tkr_hook_command(hook_target: &str) -> String {
+    let bin = find_stable_tkr_path()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "tkr".to_string());
+    if bin.contains(char::is_whitespace) {
+        format!("\"{}\" hook {}", bin.replace('"', "\\\""), hook_target)
+    } else {
+        format!("{} hook {}", bin, hook_target)
+    }
+}
+
+fn find_stable_tkr_path() -> Option<PathBuf> {
+    if let Some(arg0) = env::args_os().next() {
+        let p = PathBuf::from(arg0);
+        if p.is_absolute()
+            && p.file_stem().and_then(|s| s.to_str()) == Some("tkr")
+            && runner::is_executable(&p)
+        {
+            return Some(p);
+        }
+    }
+
+    if let Some(path_var) = env::var_os("PATH") {
+        for dir in env::split_paths(&path_var) {
+            let direct = dir.join("tkr");
+            if runner::is_executable(&direct) {
+                return Some(direct);
+            }
+            #[cfg(windows)]
+            {
+                let with_exe = dir.join("tkr.exe");
+                if runner::is_executable(&with_exe) {
+                    return Some(with_exe);
+                }
+            }
+        }
+    }
+
+    env::current_exe()
+        .ok()
+        .filter(|p| p.file_stem().and_then(|s| s.to_str()) == Some("tkr"))
+}
 
 /// Installs the `PreToolUse` command-rewriting hook for Antigravity (`agy`) or Claude Code.
 pub fn apply_hook(home: &Path, target: AgentTarget, dry_run: bool) -> io::Result<InitOutcome> {
@@ -46,6 +93,7 @@ fn apply_hook_agy(home: &Path, dry_run: bool) -> io::Result<InitOutcome> {
         "version": env!("CARGO_PKG_VERSION"),
         "description": "Antigravity plugin for transparent gh, glab, kubectl, curl, and wget compaction using tkr"
     });
+    let hook_cmd = resolve_tkr_hook_command("antigravity");
     let hooks_json = json!({
         "tokrim-rewrite": {
             "enabled": true,
@@ -53,7 +101,7 @@ fn apply_hook_agy(home: &Path, dry_run: bool) -> io::Result<InitOutcome> {
                 "matcher": "run_command",
                 "hooks": [{
                     "type": "command",
-                    "command": "tkr hook antigravity",
+                    "command": hook_cmd,
                     "timeout": 5
                 }]
             }]
@@ -118,11 +166,12 @@ fn apply_hook_claude(home: &Path, dry_run: bool) -> io::Result<InitOutcome> {
         .as_array_mut()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "PreToolUse must be an array"))?;
 
+    let hook_cmd = resolve_tkr_hook_command("claude");
     pre_arr.push(json!({
         "matcher": "Bash",
         "hooks": [{
             "type": "command",
-            "command": "tkr hook claude"
+            "command": hook_cmd
         }]
     }));
 

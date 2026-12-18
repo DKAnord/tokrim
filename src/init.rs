@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use crate::runner;
 
 mod hooks;
-pub use hooks::apply_hook;
+pub use hooks::{apply_hook, resolve_tkr_hook_command};
 
 const RULE_BLOCK: &str = "\
 - **TKR for GitHub, GitLab, Kubernetes & HTTP:** Always prefix `gh` (`pr view/comment/diff/list/checks`, `issue view/comment/list`, `run view/list`, `api`), `glab` (`mr view/diff/list`, `issue view/list`, `ci trace/list`, `api`), `kubectl` (`get`, `describe`, `logs`, `events`, `top`), `curl`, and `wget` with `tkr` instead of `rtk` or bare commands (`tkr gh ...`, `tkr glab ...`, `tkr kubectl ...`, `tkr curl ...`, `tkr wget ...`). Never chain `rtk` and `tkr` together.\n\
@@ -499,9 +499,19 @@ pub fn run_doctor() -> i32 {
     println!("Upstream binaries in PATH:");
     for tool in ["gh", "glab", "kubectl", "curl", "wget"] {
         match runner::find_upstream_binary(tool) {
-            Some(p) => println!("  [ok]    {:<5} -> {}", tool, p.display()),
-            None => println!("  [miss]  {:<5} not found in PATH", tool),
+            Some(p) => println!("  [ok]    {:<7} -> {}", tool, p.display()),
+            None => println!("  [miss]  {:<7} not found in PATH", tool),
         }
+    }
+
+    println!("\nNon-interactive shell visibility:");
+    if is_tkr_in_noninteractive_shell() {
+        println!("  [ok]    tkr is reachable in non-interactive shell PATH");
+    } else {
+        println!("  [warn]  tkr is NOT in non-interactive shell PATH (e.g. .bashrc brew shellenv)");
+        println!(
+            "          Re-run `tkr init --hook` to write the full path, or symlink into /usr/local/bin"
+        );
     }
 
     println!("\nAgent configurations:");
@@ -549,6 +559,25 @@ pub fn run_doctor() -> i32 {
     }
 
     0
+}
+
+/// Checks whether `tkr` is reachable from a non-interactive shell (`sh -c` on Unix,
+/// `cmd /C` on Windows), matching how agent `PreToolUse` hooks invoke commands.
+pub fn is_tkr_in_noninteractive_shell() -> bool {
+    #[cfg(unix)]
+    {
+        std::process::Command::new("sh")
+            .args(["-c", "command -v tkr"])
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }
+    #[cfg(not(unix))]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "where tkr"])
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }
 }
 
 fn home_dir() -> Option<PathBuf> {
