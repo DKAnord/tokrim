@@ -159,6 +159,29 @@ index 3333333..4444444 100644
 }
 
 #[test]
+fn diff_keeps_small_lockfile_only_pr_inline() {
+    use tokrim::transformer::diff::DiffTransformer;
+
+    let raw = "\
+diff --git a/package-lock.json b/package-lock.json
+index 1111111..2222222 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -10,2 +10,2 @@
+-  \"version\": \"7.6.5\"
++  \"version\": \"7.6.6\"
+";
+    let ctx = TransformContext {
+        tool: "gh",
+        args: &s(&["pr", "diff", "2356"]),
+    };
+    let res = DiffTransformer.transform(raw.as_bytes(), &ctx);
+    let out = String::from_utf8(res.output).unwrap();
+    assert!(!res.compacted);
+    assert!(out.contains("7.6.6"));
+}
+
+#[test]
 fn list_compacts_tabular_gh_output() {
     use tokrim::transformer::list::ListTransformer;
 
@@ -339,4 +362,34 @@ fn logs_handles_non_ascii_near_timestamp_boundary_without_panicking() {
     let out = String::from_utf8(res.output).unwrap();
     assert!(out.contains("first line"));
     assert!(out.contains("second line"));
+}
+
+#[test]
+fn markdown_strips_gh_empty_comment_meta_and_bot_links() {
+    let raw = "\
+author:\tchangeset-bot\n\
+association:\tnone\n\
+edited:\tfalse\n\
+status:\tnone\n\
+--\n\
+### No Changeset found\n\
+[Click here to learn what changesets are](https://changesets.dev/faq)\n\
+author:\treviewer\n\
+association:\tmember\n\
+edited:\ttrue\n\
+--\n\
+Looks good!\n";
+    let ctx = TransformContext {
+        tool: "gh",
+        args: &s(&["pr", "view", "1", "-c"]),
+    };
+    let res = MarkdownTransformer.transform(raw.as_bytes(), &ctx);
+    let out = String::from_utf8(res.output).unwrap();
+    assert!(!out.contains("association:\tnone"));
+    assert!(!out.contains("edited:\tfalse"));
+    assert!(!out.contains("status:\tnone"));
+    assert!(!out.contains("changesets.dev/faq"));
+    assert!(out.contains("association:\tmember"));
+    assert!(out.contains("edited:\ttrue"));
+    assert!(out.contains("Looks good!"));
 }

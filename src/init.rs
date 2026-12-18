@@ -15,9 +15,10 @@ mod hooks;
 pub use hooks::{apply_hook, resolve_tkr_hook_command};
 
 const RULE_BLOCK: &str = "\
-- **TKR for GitHub, GitLab, Kubernetes & HTTP:** Always prefix `gh` (`pr view/comment/diff/list/checks`, `issue view/comment/list`, `run view/list`, `api`), `glab` (`mr view/diff/list`, `issue view/list`, `ci trace/list`, `api`), `kubectl` (`get`, `describe`, `logs`, `events`, `top`), `curl`, and `wget` with `tkr` instead of `rtk` or bare commands (`tkr gh ...`, `tkr glab ...`, `tkr kubectl ...`, `tkr curl ...`, `tkr wget ...`). Never chain `rtk` and `tkr` together.\n\
+- **TKR for GitHub, GitLab, Kubernetes & HTTP:** Prefix `gh` (`pr`, `issue`, `run`, `workflow`, `release`, `repo`, `search`, `cache`, `label`, `status`, `gist list`, `api`), `glab` (`mr`, `issue`, `ci`, `release`, `repo`, `label`, `api`), `kubectl` (`get`, `describe`, `logs`, `events`, `top`, `explain`, `rollout`, `api-resources`), `curl`, and `wget` with `tkr` instead of `rtk` or bare commands (`tkr gh ...`, `tkr glab ...`, `tkr kubectl ...`, `tkr curl ...`, `tkr wget ...`). Skip `tkr` when you already filter with `--jq`, `--template`, `-o jsonpath`, or pipes (`| jq`, `| grep`), and never chain `rtk` and `tkr` together.\n\
+- **Read Web & API Output via `stdout`:** When fetching a web page or JSON API to read it, run `tkr curl -sL <url>` or `tkr wget -qO- <url>` directly to `stdout` — do **not** redirect `> file.html` (which bypasses `tkr` compaction and forces extra `grep` turns).\n\
 - **TKR Pipe for Scripts:** When a Python/Node script or command prints large raw JSON, HTML, diffs, or logs, pipe it through `| tkr pipe`.\n\
-- **TKR Raw Recovery:** When `tkr` prints `[tkr: compacted ... | raw: /path/to/file.raw]`, inspect that `.raw` file locally with `grep` or `head` instead of re-running the command.\n";
+- **TKR Raw-First Recovery (Mandatory):** Never re-run a command to get uncompacted output. When `tkr` prints `[tkr: compacted ... | raw: /path/to/file.raw]` and a needed detail is missing from the compacted output, **always `grep` or read that `.raw` file first**. Only run a new or follow-up command if the information is confirmed absent from the `.raw` file.\n";
 
 const HEADER: &str = "## Token-Saving CLI & Web Rules\n";
 

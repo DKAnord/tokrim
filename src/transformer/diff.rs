@@ -22,16 +22,30 @@ impl Transformer for DiffTransformer {
         let mut out = String::with_capacity(text.len());
         let mut current_chunk = String::new();
         let mut current_file: Option<String> = None;
+        let mut kept_non_noise_chunks = 0usize;
 
         for line in text.split_inclusive('\n') {
             if let Some(rest) = line.strip_prefix("diff --git ") {
-                flush_chunk(&mut out, &current_chunk, current_file.as_deref());
+                if flush_chunk(&mut out, &current_chunk, current_file.as_deref()) {
+                    kept_non_noise_chunks += 1;
+                }
                 current_chunk.clear();
                 current_file = extract_diff_path(rest);
             }
             current_chunk.push_str(line);
         }
-        flush_chunk(&mut out, &current_chunk, current_file.as_deref());
+        if flush_chunk(&mut out, &current_chunk, current_file.as_deref()) {
+            kept_non_noise_chunks += 1;
+        }
+
+        // Why: For tiny lockfile-only PRs (e.g. a 17-line Dependabot bump), omitting the
+        // sole diff chunk leaves zero code context and forces extra follow-up tool calls.
+        if kept_non_noise_chunks == 0 && input.len() <= 2048 && text.lines().count() <= 40 {
+            return TransformResult {
+                output: input.to_vec(),
+                compacted: false,
+            };
+        }
 
         let compacted = out.len() != input.len() || out.as_bytes() != input;
         TransformResult {
@@ -42,9 +56,10 @@ impl Transformer for DiffTransformer {
 }
 
 /// Emits either a one-line summary (for lockfiles/generated artifacts) or the full `diff --git` chunk.
-fn flush_chunk(out: &mut String, chunk: &str, path: Option<&str>) {
+/// Returns `true` when a non-omitted chunk was kept.
+fn flush_chunk(out: &mut String, chunk: &str, path: Option<&str>) -> bool {
     if chunk.is_empty() {
-        return;
+        return false;
     }
     if let Some(p) = path {
         if is_lockfile_path(p) {
@@ -53,7 +68,7 @@ fn flush_chunk(out: &mut String, chunk: &str, path: Option<&str>) {
                 "[tkr: omitted lockfile diff {} ({} lines)]\n",
                 p, line_count
             ));
-            return;
+            return false;
         }
         if is_generated_noise_path(p) {
             let line_count = chunk.lines().count();
@@ -61,10 +76,11 @@ fn flush_chunk(out: &mut String, chunk: &str, path: Option<&str>) {
                 "[tkr: omitted generated diff {} ({} lines)]\n",
                 p, line_count
             ));
-            return;
+            return false;
         }
     }
     out.push_str(chunk);
+    true
 }
 
 /// Parses the destination file path from the remainder of a `diff --git` header line.

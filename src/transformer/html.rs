@@ -281,13 +281,23 @@ impl HtmlScanState {
             "a" => {
                 if let Some(href) = self.link_href.take() {
                     let label = self.link_text.trim();
-                    let is_anchor_glyph = label == "§" && href.starts_with('#');
-                    if !label.is_empty() && !is_anchor_glyph {
-                        let md_link = format!("[{}]({})", label, href);
-                        if self.in_cell {
-                            self.cell_buf.push_str(&md_link);
+                    let is_anchor_glyph =
+                        href.starts_with('#') && matches!(label, "§" | "#" | "¶" | "🔗");
+                    let is_wiki_noise = (label == "edit" && href.contains("action=edit"))
+                        || href.starts_with("#cite_note")
+                        || href.starts_with("#cite_ref");
+                    if !label.is_empty() && !is_anchor_glyph && !is_wiki_noise {
+                        // In-page `#fragment` links add URL bloat without external navigation value;
+                        // keep the visible label text directly.
+                        let rendered = if href.starts_with('#') {
+                            label.to_string()
                         } else {
-                            self.out.push_str(&md_link);
+                            format!("[{}]({})", label, href)
+                        };
+                        if self.in_cell {
+                            self.cell_buf.push_str(&rendered);
+                        } else {
+                            self.out.push_str(&rendered);
                         }
                     }
                     self.link_text.clear();

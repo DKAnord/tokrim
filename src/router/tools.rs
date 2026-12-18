@@ -99,9 +99,12 @@ pub(super) fn is_gh_allowlisted(args: &[String]) -> bool {
             | ("pr", "view" | "comment" | "diff" | "list" | "checks")
             | ("issue", "view" | "comment" | "list")
             | ("run", "view" | "list")
+            | ("workflow", "list" | "view")
             | ("search", "issues" | "prs" | "code" | "repos")
             | ("release", "view" | "list")
-            | ("repo", "view")
+            | ("repo", "view" | "list")
+            | ("cache" | "label" | "gist", "list")
+            | ("status", _)
     )
 }
 
@@ -118,9 +121,10 @@ pub(super) fn is_glab_allowlisted(args: &[String]) -> bool {
         ("api", _)
             | ("mr", "view" | "diff" | "list" | "note")
             | ("issue", "view" | "list" | "note")
-            | ("ci", "trace" | "list" | "status")
+            | ("ci", "trace" | "list" | "status" | "get")
             | ("release", "view" | "list")
-            | ("repo", "view")
+            | ("repo", "view" | "list")
+            | ("label", "list")
     )
 }
 
@@ -144,16 +148,26 @@ pub(super) fn kubectl_output_format<'a>(
     None
 }
 
-/// Extracts the first positional subcommand from `kubectl` arguments (e.g. `"get"`, `"logs"`).
-pub(super) fn kubectl_positional_subcommand(args: &[String]) -> &str {
-    two_positional_subcommands(args, kubectl_flag_takes_value).0
+/// Extracts the first two positional subcommands from `kubectl` arguments (e.g. `("rollout", "history")`).
+pub(super) fn kubectl_positional_subcommands(args: &[String]) -> (&str, &str) {
+    two_positional_subcommands(args, kubectl_flag_takes_value)
 }
 
 /// Returns true when the `kubectl` subcommand is a read-only command on `tkr`'s allowlist.
 pub(super) fn is_kubectl_allowlisted(args: &[String]) -> bool {
     matches!(
-        kubectl_positional_subcommand(args),
-        "get" | "describe" | "logs" | "events" | "top" | "api-resources" | "cluster-info"
+        kubectl_positional_subcommands(args),
+        (
+            "get"
+                | "describe"
+                | "logs"
+                | "events"
+                | "top"
+                | "api-resources"
+                | "cluster-info"
+                | "explain",
+            _
+        ) | ("rollout", "history" | "status")
     )
 }
 

@@ -288,10 +288,17 @@ fn json_gitlab_compacts_description_and_strips_boilerplate() {
         "source_branch": "fix/auth",
         "target_branch": "main",
         "web_url": "https://gitlab.com/gitlab-org/cli/-/merge_requests/4562",
+        "references": { "short": "!4562", "relative": "!4562", "full": "gitlab-org/cli!4562" },
+        "upvotes": 0,
+        "downvotes": 0,
+        "user_notes_count": 0,
+        "has_conflicts": false,
+        "draft": false,
         "description": "<!-- bot-meta -->\n<details>\n<summary>Details</summary>\nFixed token refresh.\n</details>\n",
         "author": {
             "id": 99,
             "username": "dev",
+            "bot": false,
             "avatar_url": "https://secure.gravatar.com/avatar/abc",
             "gravatar_id": "abc"
         },
@@ -320,8 +327,13 @@ fn json_gitlab_compacts_description_and_strips_boilerplate() {
     let parsed: Value = serde_json::from_slice(&res.output).unwrap();
     assert!(parsed.get("_links").is_none());
     assert!(parsed.get("time_stats").is_none());
+    assert!(parsed.get("references").is_none());
+    assert!(parsed.get("upvotes").is_none());
+    assert!(parsed.get("downvotes").is_none());
+    assert!(parsed.get("has_conflicts").is_none());
     assert!(parsed["author"].get("avatar_url").is_none());
     assert!(parsed["author"].get("gravatar_id").is_none());
+    assert!(parsed["author"].get("bot").is_none());
     assert_eq!(parsed["iid"], 4562);
     assert_eq!(parsed["source_branch"], "fix/auth");
     assert_eq!(
@@ -407,4 +419,27 @@ fn html_strips_rustdoc_section_anchor_glyphs() {
     let out = String::from_utf8(res.output).unwrap();
     assert!(!out.contains("[§]"));
     assert!(out.contains("[docs.rs](https://docs.rs)"));
+}
+
+#[test]
+fn html_strips_fragment_urls_wiki_edit_and_citation_links() {
+    use tokrim::transformer::html::HtmlTransformer;
+
+    let html = r##"<html><body><main>
+      <h2>Overview <a href="#overview">#</a> <a href="/w/index.php?title=Rust&action=edit">edit</a></h2>
+      <p>Fast systems language<a href="#cite_note-1">[1]</a> with <a href="#safety">memory safety</a>.</p>
+      <p>Repo: <a href="https://github.com/rust-lang/rust">rust-lang/rust</a></p>
+    </main></body></html>"##;
+    let ctx = TransformContext {
+        tool: "curl",
+        args: &s(&["-sL", "https://en.wikipedia.org/wiki/Rust"]),
+    };
+    let res = HtmlTransformer.transform(html.as_bytes(), &ctx);
+    let out = String::from_utf8(res.output).unwrap();
+    assert!(!out.contains("[#]"));
+    assert!(!out.contains("[edit]"));
+    assert!(!out.contains("cite_note-1"));
+    assert!(!out.contains("(#safety)"));
+    assert!(out.contains("memory safety"));
+    assert!(out.contains("[rust-lang/rust](https://github.com/rust-lang/rust)"));
 }

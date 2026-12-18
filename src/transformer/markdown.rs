@@ -79,15 +79,15 @@ pub fn compact_with_options(input: &str, strip_bot_footers: bool) -> String {
             continue;
         }
 
-        // 3. Track multi-line `<svg>...</svg>` blocks
+        // 3. Track multi-line `<svg>...</svg>` blocks (zero-alloc ASCII case-insensitive check)
         if in_svg {
-            if line.to_ascii_lowercase().contains("</svg>") {
+            if contains_ascii_icase(line, b"</svg>") {
                 in_svg = false;
             }
             continue;
         }
-        if trimmed.to_ascii_lowercase().starts_with("<svg") {
-            if !line.to_ascii_lowercase().contains("</svg>") {
+        if starts_with_ascii_icase(trimmed, b"<svg") {
+            if !contains_ascii_icase(line, b"</svg>") {
                 in_svg = true;
             }
             continue;
@@ -98,6 +98,7 @@ pub fn compact_with_options(input: &str, strip_bot_footers: bool) -> String {
         let cleaned_trimmed = cleaned.trim();
 
         if is_noise_html_line(cleaned_trimmed)
+            || is_gh_comment_empty_meta(cleaned_trimmed)
             || (strip_bot_footers && is_bot_promo_footer(cleaned_trimmed))
         {
             continue;
@@ -254,6 +255,38 @@ fn unfold_details_line(trimmed: &str) -> Option<String> {
         return Some(format!("### {}\n", clean.trim()));
     }
     None
+}
+
+/// Matches empty `gh pr view -c` comment metadata lines (`association: none`, `status: none`, `edited: false`)
+/// and repetitive bot boilerplate lines (`changeset-bot` links, `coderabbitai` skipped-review config).
+fn is_gh_comment_empty_meta(trimmed: &str) -> bool {
+    matches!(
+        trimmed,
+        "association:\tnone"
+            | "association: none"
+            | "status:\tnone"
+            | "status: none"
+            | "edited:\tfalse"
+            | "edited: false"
+    ) || trimmed.starts_with("[Click here to learn what changesets are](https://changesets.dev")
+        || trimmed.starts_with("[Click here if you're a maintainer who wants to add a changeset")
+        || trimmed == "> To trigger a single review, invoke the `@coderabbitai review` command."
+}
+
+/// Zero-alloc ASCII case-insensitive substring check.
+fn contains_ascii_icase(haystack: &str, needle_lower: &[u8]) -> bool {
+    haystack
+        .as_bytes()
+        .windows(needle_lower.len())
+        .any(|w| w.eq_ignore_ascii_case(needle_lower))
+}
+
+/// Zero-alloc ASCII case-insensitive prefix check.
+fn starts_with_ascii_icase(haystack: &str, prefix_lower: &[u8]) -> bool {
+    haystack
+        .as_bytes()
+        .get(..prefix_lower.len())
+        .is_some_and(|p| p.eq_ignore_ascii_case(prefix_lower))
 }
 
 /// Matches repetitive bot promotional footer lines (enabled via `TOKRIM_STRIP_BOT_FOOTERS=1`).

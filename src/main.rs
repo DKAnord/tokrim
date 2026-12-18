@@ -193,6 +193,13 @@ fn apply_pipeline(pipeline: Pipeline, tool: &str, args: &[String], raw: Vec<u8>)
         cfg.pointer_on_stdout = false;
         cfg.cap_utf8_on_overflow = false;
     }
+
+    // Never inflate output beyond raw when raw already fits inside the inline budget.
+    if transformed.output.len() >= raw.len() && raw.len() <= cfg.max_output_bytes {
+        let _ = stats::record_to_path(&stats::default_stats_path(), raw.len(), raw.len());
+        return raw;
+    }
+
     let out_bytes = match spill::maybe_spill(&raw, &transformed.output, tool, &cfg) {
         Ok(outcome) => {
             if !cfg.pointer_on_stdout

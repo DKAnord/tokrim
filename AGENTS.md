@@ -55,7 +55,7 @@ install.sh / install.ps1    # SHA-256 verified installers for Linux/macOS and Wi
 ## 2. Core Contracts (Non-Negotiable Invariants)
 
 1. **Allowlist Over Denylist (`src/router.rs`)**
-   - Only compact explicitly allowlisted `gh` subcommands (`api`, `pr view/comment/diff/list/checks`, `issue view/comment/list`, `run view/list`, `release view/list`, `repo view`, `search issues/prs/code/repos`), `glab` subcommands (`api`, `mr view/diff/list/note`, `issue view/list/note`, `ci trace/list/status`, `release view/list`, `repo view`), `kubectl` read-only subcommands (`get`, `describe`, `logs`, `events`, `top`, `api-resources`, `cluster-info` without `-f`/`--watch`/`-o yaml`/`jsonpath`), and `curl`/`wget` (`-O-`/`-qO-`) HTML/JSON outputs.
+   - Only compact explicitly allowlisted `gh` subcommands (`api`, `pr view/comment/diff/list/checks`, `issue view/comment/list`, `run view/list`, `workflow list/view`, `release view/list`, `repo view/list`, `search issues/prs/code/repos`, `cache list`, `label list`, `status`, `gist list`), `glab` subcommands (`api`, `mr view/diff/list/note`, `issue view/list/note`, `ci trace/list/status/get`, `release view/list`, `repo view/list`, `label list`), `kubectl` read-only subcommands (`get`, `describe`, `logs`, `events`, `top`, `api-resources`, `cluster-info`, `explain`, `rollout history/status` without `-f`/`--watch`/`-o yaml`/`jsonpath`), and `curl`/`wget` (`-O-`/`-qO-`) HTML/JSON outputs.
    - Always pass through untouched on `TOKRIM_BYPASS=1`, regular-file `stdout` redirects (`> file` via `S_ISREG`), `--jq`/`--template`/`-o`/`-O`/`-I`/`--web`, non-UTF8 binary payloads, and streams exceeding `MAX_CAPTURE_BYTES` (`32 MB` in `src/runner.rs`).
 
 2. **Valid JSON on `stdout` (`src/main.rs`, `src/spill.rs`, `src/transformer/json.rs`)**
@@ -94,11 +94,33 @@ install.sh / install.ps1    # SHA-256 verified installers for Linux/macOS and Wi
 - **Offline tests (`cargo test --locked`):** Must run with no network access and no GitHub token, using real captured payloads in `tests/fixtures/`.
 - **Live integration tests (`cargo test -- --ignored`):** Marked `#[ignore = "requires live gh auth and network"]` and run the compiled `tkr` binary against real `gh` and `curl` endpoints.
 - **No fake binary mocks:** Do not create fake `gh` or `curl` shell scripts in tests; test offline logic directly against fixtures and test real CLI behavior in `--ignored` tests.
-- **Regression tests:** Every bug fix (UTF-8 boundary panics, new bot Markdown patterns, router edge cases) must include a regression test in `tests/tokrim_tests.rs`.
+- **Regression tests:** Every bug fix (UTF-8 boundary panics, new bot Markdown patterns, router edge cases) must include a regression test in the matching suite (`tests/router_and_cli_tests.rs`, `tests/transformer_text_tests.rs`, `tests/transformer_structured_tests.rs`, or `tests/spill_and_init_tests.rs`).
 
 ---
 
-## 5. Documentation & Release Hygiene
+## 5. Rules for Adding New Tool & Subcommand Support
+
+Every new CLI tool or subcommand added to `tkr` **must** follow these rules:
+
+1. **Read-Only Allowlist Only:** Never allowlist mutating, auth, interactive, or streaming commands (e.g., `apply`, `delete`, `create`, `exec -it`, `-f`/`--follow`, `--watch`). Bypass flags (`--help`, `--version`, `--web`, `--jq`, `--template`, `-o`/`--output` to files) must always pass through untouched.
+2. **Never Break Context or Force Re-Runs:** Compaction must preserve decision-critical data (error messages, failing check rows/URLs, source diffs, branch names, resource names/statuses). Never summarize away fields an agent will immediately have to fetch again.
+3. **Reuse Existing Pipelines First:** Route new tools/subcommands to existing pipelines (`Json`, `Html`, `Logs`, `Diff`, `List`, `Describe`, `Markdown`) in `src/router.rs` before adding new transformers.
+4. **Always Guarantee Complete `.raw` Spill:** Whenever output is compacted or capped, the uncompacted raw `stdout` must be preserved in `.raw` (via `spill.rs`) with the `[tkr: compacted ... | raw: <path>]` pointer (on `stderr` for JSON, `stdout` for text) so nothing is ever permanently lost.
+5. **Update All Integration Surfaces Together:** When adding a new `TargetTool`, update `src/router.rs`, `src/router/tools.rs`, `src/hook.rs` (`rewrite_command`), `src/init.rs` (`RULE_BLOCK`), `README.md`, and add tests in `tests/router_and_cli_tests.rs` and `tests/transformer_*.rs`.
+
+---
+
+## 6. `.raw`-First Recovery Contract (For Agents Using `tkr`)
+
+`tkr init` installs this mandatory workflow in agent rules, and all `tkr` outputs must remain compatible with it:
+
+1. **Use `tkr` output directly first.** Do not bypass `tkr` or re-run the same command to "get the full output."
+2. **Grep/read `.raw` first on missing details.** If any needed field, line, or context is missing from `tkr`'s compacted output, **always inspect the `.raw` file** (`grep`/`rg` or targeted line reads on the path in `[tkr: compacted ... | raw: ...]`) before running any other command.
+3. **Only run a new command as a last resort.** Only re-run or issue a different command if you have verified the information does **not** exist in the `.raw` file.
+
+---
+
+## 7. Documentation & Release Hygiene
 
 - **Code comments:** Add concise Rustdoc (`///`) on public functions and types. Reserve inline comments for non-obvious *why* (e.g., `// Why:` explaining `memchr` UTF-8 safety, `std::mem::take` over key cloning, or `alwaysApply: true` for Cursor).
 - **Installers (`install.sh`, `install.ps1`):** Must remain binary-only by default (never silently edit user agent configs unless `tkr init` or `TOKRIM_INIT=1` is explicitly requested), and must verify `SHA256SUMS.txt` before extracting. Run `bash -n install.sh` after any shell script edit.

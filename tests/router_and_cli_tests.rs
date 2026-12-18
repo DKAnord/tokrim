@@ -568,3 +568,109 @@ fn hook_handles_windows_exe_and_backslash_paths() {
         Some("tkr curl -sL https://example.com")
     );
 }
+
+#[test]
+fn expanded_readonly_subcommands_route_and_bypass_safely() {
+    use tokrim::hook::rewrite_command;
+
+    // Newly added `gh` read-only subcommands
+    assert!(!should_bypass(TargetTool::Gh, &s(&["workflow", "list"])));
+    assert!(!should_bypass(
+        TargetTool::Gh,
+        &s(&["workflow", "view", "ci.yml"])
+    ));
+    assert!(!should_bypass(TargetTool::Gh, &s(&["repo", "list"])));
+    assert!(!should_bypass(TargetTool::Gh, &s(&["cache", "list"])));
+    assert!(!should_bypass(TargetTool::Gh, &s(&["label", "list"])));
+    assert!(!should_bypass(TargetTool::Gh, &s(&["gist", "list"])));
+    assert!(!should_bypass(TargetTool::Gh, &s(&["status"])));
+    // Code-printing or mutating `gh` subcommands stay bypassed
+    assert!(should_bypass(TargetTool::Gh, &s(&["gist", "view", "abc"])));
+    assert!(should_bypass(
+        TargetTool::Gh,
+        &s(&["workflow", "run", "ci.yml"])
+    ));
+
+    assert_eq!(
+        select_pipeline(
+            TargetTool::Gh,
+            &s(&["workflow", "list"]),
+            b"CI\tactive\t1\n"
+        ),
+        Pipeline::List
+    );
+    assert_eq!(
+        select_pipeline(
+            TargetTool::Gh,
+            &s(&["workflow", "view", "ci.yml", "--yaml"]),
+            b"name: CI\n"
+        ),
+        Pipeline::Passthrough
+    );
+    assert_eq!(
+        select_pipeline(TargetTool::Gh, &s(&["status"]), b"Assigned Issues\n"),
+        Pipeline::List
+    );
+
+    // Newly added `glab` read-only subcommands
+    assert!(!should_bypass(TargetTool::Glab, &s(&["ci", "get"])));
+    assert!(!should_bypass(TargetTool::Glab, &s(&["repo", "list"])));
+    assert!(!should_bypass(TargetTool::Glab, &s(&["label", "list"])));
+    assert_eq!(
+        select_pipeline(
+            TargetTool::Glab,
+            &s(&["ci", "get", "--output", "json"]),
+            b"{}"
+        ),
+        Pipeline::Json(JsonProfile::GitLab)
+    );
+    assert_eq!(
+        select_pipeline(TargetTool::Glab, &s(&["repo", "list"]), b"path\turl\n"),
+        Pipeline::List
+    );
+
+    // Newly added `kubectl` read-only subcommands (`explain`, `rollout history/status`)
+    assert!(!should_bypass(
+        TargetTool::Kubectl,
+        &s(&["explain", "pods"])
+    ));
+    assert!(!should_bypass(
+        TargetTool::Kubectl,
+        &s(&["rollout", "history", "deploy/api"])
+    ));
+    assert!(!should_bypass(
+        TargetTool::Kubectl,
+        &s(&["rollout", "status", "deploy/api"])
+    ));
+    // Mutating `rollout` subcommands must stay bypassed
+    assert!(should_bypass(
+        TargetTool::Kubectl,
+        &s(&["rollout", "restart", "deploy/api"])
+    ));
+    assert!(should_bypass(
+        TargetTool::Kubectl,
+        &s(&["rollout", "undo", "deploy/api"])
+    ));
+
+    assert_eq!(
+        select_pipeline(
+            TargetTool::Kubectl,
+            &s(&["explain", "pods"]),
+            b"KIND:     Pod\n"
+        ),
+        Pipeline::Describe
+    );
+    assert_eq!(
+        select_pipeline(
+            TargetTool::Kubectl,
+            &s(&["rollout", "history", "deploy/api"]),
+            b"REVISION  CHANGE-CAUSE\n"
+        ),
+        Pipeline::List
+    );
+    assert_eq!(rewrite_command("kubectl rollout restart deploy/api"), None);
+    assert_eq!(
+        rewrite_command("kubectl rollout history deploy/api").as_deref(),
+        Some("tkr kubectl rollout history deploy/api")
+    );
+}

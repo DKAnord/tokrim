@@ -10,7 +10,7 @@ mod tools;
 pub(crate) use tools::gh_positional_subcommands;
 use tools::{
     curl_has_bypass_flag, glab_positional_subcommands, is_gh_allowlisted, is_glab_allowlisted,
-    is_kubectl_allowlisted, kubectl_output_format, kubectl_positional_subcommand,
+    is_kubectl_allowlisted, kubectl_output_format, kubectl_positional_subcommands,
     wget_should_bypass,
 };
 
@@ -203,11 +203,29 @@ pub fn select_pipeline(tool: TargetTool, args: &[String], payload: &[u8]) -> Pip
             }
             if matches!(
                 (cmd, sub),
-                ("pr" | "issue" | "run" | "release", "list")
-                    | ("pr", "checks")
+                (
+                    "pr" | "issue"
+                        | "run"
+                        | "workflow"
+                        | "release"
+                        | "repo"
+                        | "cache"
+                        | "label"
+                        | "gist",
+                    "list"
+                ) | ("pr", "checks")
                     | ("search", "issues" | "prs" | "code" | "repos")
+                    | ("status", _)
             ) {
                 return Pipeline::List;
+            }
+            if cmd == "workflow" && sub == "view" {
+                let is_yaml = args.iter().any(|a| a == "--yaml" || a == "-y");
+                return if is_yaml {
+                    Pipeline::Passthrough
+                } else {
+                    Pipeline::List
+                };
             }
             if cmd == "run" && sub == "view" {
                 let has_log = args.iter().any(|a| a == "--log" || a == "--log-failed");
@@ -246,7 +264,10 @@ pub fn select_pipeline(tool: TargetTool, args: &[String], payload: &[u8]) -> Pip
             if cmd == "mr" && sub == "diff" {
                 return Pipeline::Diff;
             }
-            if matches!((cmd, sub), ("mr" | "issue" | "ci" | "release", "list")) {
+            if matches!(
+                (cmd, sub),
+                ("mr" | "issue" | "ci" | "release" | "repo" | "label", "list")
+            ) {
                 return Pipeline::List;
             }
             if cmd == "ci" && sub == "trace" {
@@ -258,7 +279,7 @@ pub fn select_pipeline(tool: TargetTool, args: &[String], payload: &[u8]) -> Pip
             Pipeline::Passthrough
         }
         TargetTool::Kubectl => {
-            let cmd = kubectl_positional_subcommand(args);
+            let (cmd, sub) = kubectl_positional_subcommands(args);
             let output_fmt = args
                 .iter()
                 .enumerate()
@@ -269,10 +290,12 @@ pub fn select_pipeline(tool: TargetTool, args: &[String], payload: &[u8]) -> Pip
             if output_fmt.is_some_and(|fmt| fmt == "yaml") {
                 return Pipeline::Passthrough;
             }
-            match cmd {
-                "logs" => Pipeline::Logs,
-                "describe" => Pipeline::Describe,
-                "get" | "events" | "top" | "api-resources" => Pipeline::List,
+            match (cmd, sub) {
+                ("logs", _) => Pipeline::Logs,
+                ("describe" | "explain", _) => Pipeline::Describe,
+                ("get" | "events" | "top" | "api-resources", _) | ("rollout", "history") => {
+                    Pipeline::List
+                }
                 _ => Pipeline::Passthrough,
             }
         }

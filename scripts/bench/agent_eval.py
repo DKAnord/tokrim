@@ -1,0 +1,1049 @@
+#!/usr/bin/env python3
+"""
+Paired A/B/C Agentic Integration Benchmark for `tokrim` (`tkr`) vs `rtk` vs `raw`.
+
+Runs a real Gemini function-calling agent loop across `raw`, `rtk`, and `tkr`
+modes on identical tasks covering `gh`, `curl`/`wget`, `glab`, and (when a
+cluster is reachable) `kubectl`. Tracks real Gemini API `usageMetadata` token
+counts, isolated tool stdout byte cuts, turns, repeated shell calls, `.raw`
+grep/read recovery calls, `rtk recall` calls, and command failures.
+
+Usage:
+    export GEMINI_API_KEY="..."
+    python3 scripts/bench/agent_eval.py
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import math
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+
+ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_TKR_BIN = ROOT / "target" / "release" / "tkr"
+DEFAULT_REPORT = ROOT / "reports" / "agent_eval.md"
+DEFAULT_JSON_OUT = ROOT / "target" / "agent_eval_results.json"
+
+SUPPORTED_TOOLS = ("gh", "glab", "kubectl", "curl", "wget")
+# Realistic agent harness stdout cap (similar to Claude Code / Antigravity):
+# when stdout exceeds this, the harness spills it to a temp file and returns head+tail.
+HARNESS_SPILL_CHARS = 24_000
+MAX_TURNS_PER_TASK = 16
+
+
+TKR_SYSTEM_RULES = """You are an AI software engineering agent running in a Linux workspace.
+Follow these mandatory tool rules:
+- Prefix `gh`, `glab`, `kubectl`, `curl`, and `wget` commands with `tkr` (e.g. `tkr gh ...`, `tkr curl ...`). Never chain `rtk` and `tkr`.
+- Run each requested command directly to `stdout` (do NOT redirect `> file` or pipe through `| grep` / `| jq`).
+- Never re-run a command just to get uncompacted output.
+- When `tkr` prints `[tkr: compacted ... | raw: /path/to/file.raw]` and a needed detail is missing from the compacted output, ALWAYS call `grep_file` or `read_file` on that `.raw` file FIRST.
+- Only run a new command if the information is confirmed absent from `.raw`.
+- Issue parallel `run_shell` calls (one command per call) when possible, and answer concisely with exact observed values once you have all facts."""
+
+RTK_SYSTEM_RULES = """You are an AI software engineering agent running in a Linux workspace.
+Follow these mandatory tool rules:
+- Prefix `gh`, `glab`, `kubectl`, `curl`, and `wget` commands with `rtk` (e.g. `rtk gh ...`, `rtk curl ...`).
+- Run each requested command directly to `stdout` (do NOT redirect `> file` or pipe through `| grep` / `| jq`).
+- If `rtk` elides output and prints a recovery hash, use `rtk recall <HASH>` (via `run_shell`) or `grep_file` / `read_file` if a tee file path is shown.
+- Issue parallel `run_shell` calls (one command per call) when possible, and answer concisely with exact observed values once you have all facts."""
+
+RAW_SYSTEM_RULES = """You are an AI software engineering agent running in a Linux workspace.
+Follow these tool rules:
+- Run each requested bare CLI command directly (`gh ...`, `glab ...`, `kubectl ...`, `curl ...`, `wget ...`) to `stdout` (do NOT redirect `> file` or pipe through `| grep` / `| jq`).
+- If the harness truncates a large output and writes a temp file, use `grep_file` or `read_file` on that temp file.
+- Issue parallel `run_shell` calls (one command per call) when possible, and answer concisely with exact observed values once you have all facts."""
+
+
+TASKS: list[dict[str, Any]] = [
+    {
+        "id": "gh_pr_workflow",
+        "tool_group": "gh",
+        "title": "GitHub PR, Checks, Diff, List & Repo (6 commands)",
+        "requires": ["gh"],
+        "expected_facts": ["2356", "protobufjs"],
+        "prompt": (
+            "Investigate PR #2356 and `asyncapi/generator` by running these 6 `gh` commands directly (one command per `run_shell` call, no pipes or redirects):\n"
+            "1. `gh pr view 2356 -R asyncapi/generator --comments`\n"
+            "2. `gh pr checks 2356 -R asyncapi/generator`\n"
+            "3. `gh pr diff 2356 -R asyncapi/generator`\n"
+            "4. `gh pr list -R asyncapi/generator --limit 10`\n"
+            "5. `gh api repos/asyncapi/generator/pulls/2356`\n"
+            "6. `gh repo view asyncapi/generator`\n"
+            "Return a concise structured summary with exact values (PR title, author, CI status, diff summary, newest PR number, repo default branch)."
+        ),
+    },
+    {
+        "id": "gh_ci_api_release",
+        "tool_group": "gh",
+        "title": "GitHub Issue, Workflow, CI Log, API & Release (7 commands)",
+        "requires": ["gh"],
+        "expected_facts": ["2351", "14.1.0", "MIT"],
+        "prompt": (
+            "Investigate these GitHub items by running these 7 `gh` commands directly (one command per `run_shell` call, no pipes or redirects):\n"
+            "1. `gh issue view 2351 -R asyncapi/generator`\n"
+            "2. `gh issue list -R asyncapi/generator --limit 10`\n"
+            "3. `gh workflow list -R asyncapi/generator`\n"
+            "4. `gh run list -R asyncapi/generator --limit 5`\n"
+            "5. `gh run view 48542850387 -R asyncapi/generator --log`\n"
+            "6. `gh api repos/BurntSushi/ripgrep`\n"
+            "7. `gh release view 14.1.0 -R BurntSushi/ripgrep`\n"
+            "Return a concise structured summary with exact values (issue #2351 title, 2 workflow names, CI run failure reason, ripgrep `default_branch` & `license.spdx_id`, release `14.1.0` highlight)."
+        ),
+    },
+    {
+        "id": "curl_wget_web_api",
+        "tool_group": "curl_wget",
+        "title": "HTTP Web Docs & JSON API Research (6 commands)",
+        "requires": ["curl", "wget"],
+        "expected_facts": ["memchr", "serde_json", "asyncapi"],
+        "prompt": (
+            "Research these endpoints by running these 6 `curl` and `wget` commands directly (one command per `run_shell` call, no pipes or redirects):\n"
+            "1. `curl -sL https://docs.rs/memchr/latest/memchr/`\n"
+            "2. `curl -sL https://doc.rust-lang.org/cargo/reference/manifest.html`\n"
+            "3. `curl -sL -A tokrim-bench/0.1 https://crates.io/api/v1/crates/serde_json`\n"
+            "4. `curl -sL https://github.com/asyncapi/generator`\n"
+            "5. `wget -qO- -U tokrim-bench/0.1 https://docs.rs/memchr/latest/memchr/`\n"
+            "6. `wget -qO- -U tokrim-bench/0.1 https://crates.io/api/v1/crates/serde_json`\n"
+            "Return a concise structured summary with exact values (`memchr` purpose + 2 functions, Cargo `[package]` required fields, `serde_json` `newest_version` + `downloads`, `asyncapi/generator` purpose)."
+        ),
+    },
+    {
+        "id": "glab_public_repo",
+        "tool_group": "glab",
+        "title": "GitLab CLI Public Project Inspection (6 commands)",
+        "requires": ["glab"],
+        "expected_facts": ["4797", "main", "public"],
+        "prompt": (
+            "Inspect `gitlab-org/cli` by running these 6 `glab` commands directly (one command per `run_shell` call, no pipes or redirects):\n"
+            "1. `glab mr view 4797 -R gitlab-org/cli`\n"
+            "2. `glab mr list -R gitlab-org/cli --per-page 10`\n"
+            "3. `glab issue list -R gitlab-org/cli --per-page 10`\n"
+            "4. `glab release list -R gitlab-org/cli`\n"
+            "5. `glab api projects/gitlab-org%2Fcli`\n"
+            "6. `glab api projects/gitlab-org%2Fcli/pipelines?per_page=5`\n"
+            "Return a concise structured summary with exact values (MR !4797 summary, latest MR/issue IIDs, latest release tag, `default_branch`, `visibility`, latest pipeline `id` & `status`)."
+        ),
+    },
+    {
+        "id": "kubectl_cluster_ops",
+        "tool_group": "kubectl",
+        "title": "Kubernetes Cluster Inspection (`kubectl`)",
+        "requires": ["kubectl"],
+        "preflight": ["kubectl", "cluster-info", "--request-timeout=3s"],
+        "prompt": (
+            "Inspect the Kubernetes cluster using `kubectl`:\n"
+            "1. `kubectl get pods -A`\n"
+            "2. `kubectl get deployments -A -o json`\n"
+            "3. `kubectl describe node`\n"
+            "4. `kubectl events -A`\n"
+            "5. `kubectl api-resources`\n"
+            "Summarize pod health, deployment count, node status, and any warning events."
+        ),
+    },
+]
+
+
+TOOLS_SCHEMA = [
+    {
+        "functionDeclarations": [
+            {
+                "name": "run_shell",
+                "description": (
+                    "Execute a single CLI command (one command per call; issue parallel "
+                    "run_shell calls for multiple commands) and return exit_code, stdout, and stderr."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "command": {
+                            "type": "STRING",
+                            "description": "The CLI command to execute.",
+                        }
+                    },
+                    "required": ["command"],
+                },
+            },
+            {
+                "name": "grep_file",
+                "description": (
+                    "Search a local file (such as a .raw spill file) using a regex or substring "
+                    "pattern and return matching line numbers and lines."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "path": {"type": "STRING", "description": "Absolute path to the file."},
+                        "pattern": {"type": "STRING", "description": "Case-insensitive regex or substring."},
+                    },
+                    "required": ["path", "pattern"],
+                },
+            },
+            {
+                "name": "read_file",
+                "description": "Read a specific 1-based line range from a local file.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "path": {"type": "STRING", "description": "Absolute path to the file."},
+                        "start_line": {"type": "INTEGER", "description": "1-based start line."},
+                        "end_line": {"type": "INTEGER", "description": "1-based end line (inclusive)."},
+                    },
+                    "required": ["path", "start_line", "end_line"],
+                },
+            },
+        ]
+    }
+]
+
+
+def est_tokens(n_bytes: int) -> int:
+    return math.ceil(n_bytes / 4) if n_bytes > 0 else 0
+
+
+def check_task_available(task: dict[str, Any]) -> tuple[bool, str]:
+    for req in task.get("requires", []):
+        if shutil.which(req) is None:
+            return False, f"missing `{req}` binary"
+    preflight = task.get("preflight")
+    if preflight:
+        try:
+            proc = subprocess.run(
+                preflight,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=8,
+            )
+            if proc.returncode != 0:
+                return False, f"preflight failed: {' '.join(preflight)}"
+        except Exception as exc:
+            return False, f"preflight error: {exc}"
+    return True, "ok"
+
+
+def _rewrite_single_segment(seg: str, mode: str, tkr_bin: Path, rtk_bin: str) -> tuple[str, str]:
+    stripped = seg.strip()
+    if not stripped or stripped.startswith("#"):
+        return stripped, stripped
+    # Leave piped/redirected segments untouched (just like real PreToolUse hooks)
+    if any(op in stripped for op in ("|", ">", "<", "$(", "`")):
+        return stripped, stripped
+    try:
+        tokens = shlex.split(stripped)
+    except ValueError:
+        return stripped, stripped
+    if not tokens:
+        return stripped, stripped
+
+    first = Path(tokens[0]).name
+    if first in ("tkr", "rtk") and len(tokens) >= 2:
+        bare_tokens = tokens[1:]
+        bare_cmd = " ".join(shlex.quote(t) for t in bare_tokens)
+    else:
+        bare_tokens = tokens
+        bare_cmd = stripped
+
+    tool = Path(bare_tokens[0]).name if bare_tokens else ""
+    if mode == "raw":
+        return bare_cmd, bare_cmd
+    if mode == "tkr":
+        if tool in SUPPORTED_TOOLS:
+            return f"{shlex.quote(str(tkr_bin))} {bare_cmd}", bare_cmd
+        return stripped, bare_cmd
+    if mode == "rtk":
+        if first == "rtk" and bare_tokens[0] == "recall":
+            return f"{shlex.quote(rtk_bin)} {' '.join(shlex.quote(t) for t in bare_tokens)}", stripped
+        if tool in SUPPORTED_TOOLS:
+            return f"{shlex.quote(rtk_bin)} {bare_cmd}", bare_cmd
+        return stripped, bare_cmd
+    return stripped, bare_cmd
+
+
+def normalize_cmd_for_mode(command: str, mode: str, tkr_bin: Path, rtk_bin: str) -> tuple[str, str]:
+    """
+    Returns (actual_shell_command, bare_baseline_command).
+    Handles multi-line commands safely and leaves pipes/redirects untouched.
+    """
+    lines = [ln for ln in command.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    if not lines:
+        return command.strip(), command.strip()
+    actual_lines: list[str] = []
+    bare_lines: list[str] = []
+    for ln in lines:
+        act, bare = _rewrite_single_segment(ln, mode, tkr_bin, rtk_bin)
+        actual_lines.append(act)
+        bare_lines.append(bare)
+    return "\n".join(actual_lines), "\n".join(bare_lines)
+
+
+def exec_shell(command: str, cwd: Path, timeout_s: int = 45) -> tuple[int, str, str]:
+    try:
+        proc = subprocess.run(
+            command,
+            shell=True,
+            cwd=str(cwd),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=timeout_s,
+        )
+        stdout = proc.stdout.decode("utf-8", errors="replace")
+        stderr = proc.stderr.decode("utf-8", errors="replace")
+        return proc.returncode, stdout, stderr
+    except subprocess.TimeoutExpired:
+        return 124, "", f"command timed out after {timeout_s}s"
+    except Exception as exc:
+        return 1, "", str(exc)
+
+
+def handle_grep_file(path_str: str, pattern: str) -> str:
+    p = Path(path_str)
+    if not p.is_file():
+        return f"error: file not found: {path_str}"
+    try:
+        regex = re.compile(pattern, re.IGNORECASE)
+    except re.error:
+        regex = re.compile(re.escape(pattern), re.IGNORECASE)
+    matches: list[str] = []
+    with p.open("r", encoding="utf-8", errors="replace") as fh:
+        for idx, line in enumerate(fh, 1):
+            if regex.search(line):
+                matches.append(f"{idx}: {line.rstrip()}")
+                if len(matches) >= 80:
+                    matches.append("... (truncated at 80 matches)")
+                    break
+    return "\n".join(matches) if matches else "(no matches)"
+
+
+def handle_read_file(path_str: str, start_line: int, end_line: int) -> str:
+    p = Path(path_str)
+    if not p.is_file():
+        return f"error: file not found: {path_str}"
+    s = max(1, int(start_line))
+    e = max(s, min(s + 199, int(end_line)))
+    lines: list[str] = []
+    with p.open("r", encoding="utf-8", errors="replace") as fh:
+        for idx, line in enumerate(fh, 1):
+            if idx < s:
+                continue
+            if idx > e:
+                break
+            lines.append(f"{idx}: {line.rstrip()}")
+    return "\n".join(lines) if lines else "(empty range)"
+
+
+DEFAULT_ENDPOINTS = {
+    "gemini": ("https://generativelanguage.googleapis.com/v1beta", "gemini-3.1-flash-lite-preview", "GEMINI_API_KEY"),
+    "openai": ("https://api.openai.com/v1", "gpt-4o-mini", "OPENAI_API_KEY"),
+    "anthropic": ("https://api.anthropic.com", "claude-3-5-haiku-latest", "ANTHROPIC_API_KEY"),
+}
+
+
+def _http_post_json(url: str, headers: dict[str, str], payload: dict[str, Any]) -> dict[str, Any]:
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    for attempt in range(7):
+        try:
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="replace")
+            if exc.code in (429, 500, 503) and attempt < 6:
+                wait_s = 15.0 * (attempt + 1)
+                m = re.search(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"', err_body)
+                if m:
+                    parsed_delay = float(m.group(1))
+                    if parsed_delay > 120.0:
+                        raise RuntimeError(
+                            f"API daily quota exhausted (retryDelay={parsed_delay:.0f}s): {err_body[:300]}"
+                        ) from exc
+                    wait_s = max(wait_s, parsed_delay + 2.0)
+                if exc.code == 429:
+                    wait_s = max(wait_s, 20.0)
+                print(
+                    f"     [rate-limit/retry {attempt + 1}] HTTP {exc.code}, sleeping {wait_s:.0f}s...",
+                    flush=True,
+                )
+                time.sleep(wait_s)
+                continue
+            raise RuntimeError(f"API HTTP {exc.code}: {err_body[:500]}") from exc
+    raise RuntimeError("API request exhausted retries")
+
+
+def _normalize_gemini_resp(usage: dict[str, Any], parts: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "usage": {
+            "prompt_tokens": int(usage.get("promptTokenCount", 0)),
+            "candidate_tokens": int(usage.get("candidatesTokenCount", 0)),
+            "thought_tokens": int(usage.get("thoughtsTokenCount", 0)),
+            "total_tokens": int(usage.get("totalTokenCount", 0)),
+        },
+        "assistant_message": {"role": "model", "parts": parts},
+        "tool_calls": [
+            {
+                "id": f"call_{idx}",
+                "name": p["functionCall"]["name"],
+                "args": p["functionCall"].get("args", {}),
+            }
+            for idx, p in enumerate(parts)
+            if "functionCall" in p
+        ],
+        "text": "\n".join(p.get("text", "") for p in parts if "text" in p).strip(),
+    }
+
+
+def call_llm_turn(
+    provider: str,
+    api_key: str,
+    base_url: str,
+    model: str,
+    system_instruction: str,
+    messages: list[dict[str, Any]],
+) -> dict[str, Any]:
+    if provider == "gemini":
+        url = f"{base_url.rstrip('/')}/models/{model}:generateContent?key={api_key}"
+        payload = {
+            "system_instruction": {"parts": [{"text": system_instruction}]},
+            "contents": messages,
+            "tools": TOOLS_SCHEMA,
+            "generationConfig": {"temperature": 0.0},
+        }
+        resp = _http_post_json(url, {"Content-Type": "application/json"}, payload)
+        usage = resp.get("usageMetadata", {})
+        candidates = resp.get("candidates", [])
+        parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
+        return _normalize_gemini_resp(usage, parts)
+
+    if provider == "openai":
+        openai_tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": fd["name"],
+                    "description": fd["description"],
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            k: {**v, "type": v["type"].lower()}
+                            for k, v in fd["parameters"]["properties"].items()
+                        },
+                        "required": fd["parameters"]["required"],
+                    },
+                },
+            }
+            for fd in TOOLS_SCHEMA[0]["functionDeclarations"]
+        ]
+        url = f"{base_url.rstrip('/')}/chat/completions"
+        payload = {
+            "model": model,
+            "temperature": 0.0,
+            "messages": [{"role": "system", "content": system_instruction}, *messages],
+            "tools": openai_tools,
+        }
+        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
+        resp = _http_post_json(url, headers, payload)
+        usage = resp.get("usage", {})
+        msg = resp["choices"][0]["message"]
+        tcs = msg.get("tool_calls") or []
+        return {
+            "usage": {
+                "prompt_tokens": int(usage.get("prompt_tokens", 0)),
+                "candidate_tokens": int(usage.get("completion_tokens", 0)),
+                "thought_tokens": 0,
+                "total_tokens": int(usage.get("total_tokens", 0)),
+            },
+            "assistant_message": msg,
+            "tool_calls": [
+                {
+                    "id": tc["id"],
+                    "name": tc["function"]["name"],
+                    "args": json.loads(tc["function"].get("arguments") or "{}"),
+                }
+                for tc in tcs
+            ],
+            "text": (msg.get("content") or "").strip(),
+        }
+
+    if provider == "anthropic":
+        ant_tools = [
+            {
+                "name": fd["name"],
+                "description": fd["description"],
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        k: {**v, "type": v["type"].lower()}
+                        for k, v in fd["parameters"]["properties"].items()
+                    },
+                    "required": fd["parameters"]["required"],
+                },
+            }
+            for fd in TOOLS_SCHEMA[0]["functionDeclarations"]
+        ]
+        url = f"{base_url.rstrip('/')}/v1/messages"
+        payload = {
+            "model": model,
+            "max_tokens": 4096,
+            "temperature": 0.0,
+            "system": system_instruction,
+            "messages": messages,
+            "tools": ant_tools,
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "x-api-key": api_key,
+            "anthropic-version": "2023-06-01",
+        }
+        resp = _http_post_json(url, headers, payload)
+        usage = resp.get("usage", {})
+        in_tok = int(usage.get("input_tokens", 0))
+        out_tok = int(usage.get("output_tokens", 0))
+        content = resp.get("content", [])
+        return {
+            "usage": {
+                "prompt_tokens": in_tok,
+                "candidate_tokens": out_tok,
+                "thought_tokens": 0,
+                "total_tokens": in_tok + out_tok,
+            },
+            "assistant_message": {"role": "assistant", "content": content},
+            "tool_calls": [
+                {"id": b["id"], "name": b["name"], "args": b.get("input", {})}
+                for b in content
+                if b.get("type") == "tool_use"
+            ],
+            "text": "\n".join(b.get("text", "") for b in content if b.get("type") == "text").strip(),
+        }
+
+    raise ValueError(f"Unsupported provider: {provider}")
+
+
+def run_task_in_mode(
+    task: dict[str, Any],
+    mode: str,
+    provider: str,
+    api_key: str,
+    base_url: str,
+    model: str,
+    tkr_bin: Path,
+    rtk_bin: str,
+) -> dict[str, Any]:
+    system_rules = {
+        "tkr": TKR_SYSTEM_RULES,
+        "rtk": RTK_SYSTEM_RULES,
+        "raw": RAW_SYSTEM_RULES,
+    }[mode]
+
+    if provider == "gemini":
+        contents: list[dict[str, Any]] = [
+            {"role": "user", "parts": [{"text": task["prompt"]}]}
+        ]
+    else:
+        contents = [{"role": "user", "content": task["prompt"]}]
+
+    prompt_tokens = 0
+    candidate_tokens = 0
+    thought_tokens = 0
+    total_tokens = 0
+    turns = 0
+    shell_calls: list[dict[str, Any]] = []
+    grep_calls: list[dict[str, Any]] = []
+    read_calls: list[dict[str, Any]] = []
+    recall_calls = 0
+    failed_shell_calls = 0
+    harness_spills = 0
+    bypassed_redirects = 0
+    bypassed_pipes_or_jq = 0
+    seen_bare_cmds: set[str] = set()
+    repeated_shell_calls = 0
+    final_answer = ""
+    t0 = time.monotonic()
+
+    with tempfile.TemporaryDirectory(prefix=f"tkr_eval_{mode}_") as tmp:
+        workdir = Path(tmp)
+        for _ in range(MAX_TURNS_PER_TASK):
+            turns += 1
+            turn_res = call_llm_turn(provider, api_key, base_url, model, system_rules, contents)
+            usage = turn_res["usage"]
+            prompt_tokens += usage["prompt_tokens"]
+            candidate_tokens += usage["candidate_tokens"]
+            thought_tokens += usage["thought_tokens"]
+            total_tokens += usage["total_tokens"]
+
+            contents.append(turn_res["assistant_message"])
+            fn_calls = turn_res["tool_calls"]
+            if not fn_calls:
+                final_answer = turn_res["text"]
+                break
+
+            tool_results: list[tuple[str, str, dict[str, Any]]] = []
+            for fc in fn_calls:
+                call_id = fc["id"]
+                name = fc["name"]
+                args = fc.get("args", {})
+                if name == "run_shell":
+                    raw_req_cmd = str(args.get("command", ""))
+                    actual_cmd, bare_cmd = normalize_cmd_for_mode(
+                        raw_req_cmd, mode, tkr_bin, rtk_bin
+                    )
+                    is_recall = bare_cmd.startswith("rtk recall") or actual_cmd.startswith(
+                        f"{rtk_bin} recall"
+                    )
+                    if is_recall:
+                        recall_calls += 1
+                    is_repeat = bare_cmd in seen_bare_cmds
+                    if is_repeat:
+                        repeated_shell_calls += 1
+                    seen_bare_cmds.add(bare_cmd)
+
+                    if ">" in bare_cmd:
+                        bypassed_redirects += 1
+                    if "|" in bare_cmd or "--jq" in bare_cmd or "-q " in bare_cmd:
+                        bypassed_pipes_or_jq += 1
+
+                    rc, out, err = exec_shell(actual_cmd, workdir)
+                    if rc != 0:
+                        failed_shell_calls += 1
+
+                    out_bytes = len(out.encode("utf-8"))
+                    # Measure isolated baseline stdout on the same bare command when not in raw mode
+                    if mode == "raw":
+                        raw_bytes = out_bytes
+                    elif is_recall:
+                        raw_bytes = out_bytes
+                    else:
+                        _, base_out, _ = exec_shell(bare_cmd, workdir)
+                        raw_bytes = len(base_out.encode("utf-8"))
+
+                    shell_calls.append(
+                        {
+                            "command": bare_cmd,
+                            "executed": actual_cmd,
+                            "exit_code": rc,
+                            "raw_bytes": raw_bytes,
+                            "out_bytes": out_bytes,
+                            "repeated": is_repeat,
+                            "is_recall": is_recall,
+                        }
+                    )
+
+                    shown_out = out
+                    if len(shown_out) > HARNESS_SPILL_CHARS:
+                        harness_spills += 1
+                        spill_path = workdir / f"harness_stdout_{len(shell_calls)}.txt"
+                        spill_path.write_text(shown_out, encoding="utf-8")
+                        head = shown_out[: HARNESS_SPILL_CHARS // 2]
+                        tail = shown_out[-(HARNESS_SPILL_CHARS // 4) :]
+                        shown_out = (
+                            f"{head}\n\n... [harness truncated {len(shown_out) - len(head) - len(tail):,} chars; "
+                            f"full output saved to {spill_path} — use grep_file or read_file to inspect] ...\n\n{tail}"
+                        )
+                    payload = {
+                        "exit_code": rc,
+                        "stdout": shown_out,
+                        "stderr": err[:4000],
+                    }
+                elif name == "grep_file":
+                    path_str = str(args.get("path", ""))
+                    pattern = str(args.get("pattern", ""))
+                    res = handle_grep_file(path_str, pattern)
+                    grep_calls.append(
+                        {
+                            "path": path_str,
+                            "pattern": pattern,
+                            "is_raw_spill": path_str.endswith(".raw"),
+                            "result_bytes": len(res.encode("utf-8")),
+                        }
+                    )
+                    payload = {"result": res}
+                elif name == "read_file":
+                    path_str = str(args.get("path", ""))
+                    s_line = int(args.get("start_line", 1))
+                    e_line = int(args.get("end_line", s_line + 100))
+                    res = handle_read_file(path_str, s_line, e_line)
+                    read_calls.append(
+                        {
+                            "path": path_str,
+                            "start_line": s_line,
+                            "end_line": e_line,
+                            "is_raw_spill": path_str.endswith(".raw"),
+                            "result_bytes": len(res.encode("utf-8")),
+                        }
+                    )
+                    payload = {"result": res}
+                else:
+                    payload = {"error": f"unknown tool {name}"}
+
+                tool_results.append((call_id, name, payload))
+
+            if provider == "gemini":
+                contents.append(
+                    {
+                        "role": "user",
+                        "parts": [
+                            {"functionResponse": {"name": name, "response": payload}}
+                            for _, name, payload in tool_results
+                        ],
+                    }
+                )
+            elif provider == "openai":
+                for call_id, _, payload in tool_results:
+                    contents.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": call_id,
+                            "content": json.dumps(payload),
+                        }
+                    )
+            elif provider == "anthropic":
+                contents.append(
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": call_id,
+                                "content": json.dumps(payload),
+                            }
+                            for call_id, _, payload in tool_results
+                        ],
+                    }
+                )
+
+    elapsed = round(time.monotonic() - t0, 2)
+    iso_raw_bytes = sum(c["raw_bytes"] for c in shell_calls if not c["is_recall"])
+    iso_out_bytes = sum(c["out_bytes"] for c in shell_calls if not c["is_recall"])
+    iso_cut_pct = (
+        round((iso_raw_bytes - iso_out_bytes) * 100.0 / iso_raw_bytes, 1)
+        if iso_raw_bytes > 0
+        else 0.0
+    )
+
+    expected = task.get("expected_facts", [])
+    lower_ans = final_answer.lower()
+    missing_facts = [f for f in expected if f.lower() not in lower_ans]
+
+    return {
+        "mode": mode,
+        "turns": turns,
+        "elapsed_s": elapsed,
+        "prompt_tokens": prompt_tokens,
+        "candidate_tokens": candidate_tokens,
+        "thought_tokens": thought_tokens,
+        "total_tokens": total_tokens,
+        "shell_call_count": len(shell_calls),
+        "repeated_shell_calls": repeated_shell_calls,
+        "failed_shell_calls": failed_shell_calls,
+        "harness_spills": harness_spills,
+        "bypassed_redirects": bypassed_redirects,
+        "bypassed_pipes_or_jq": bypassed_pipes_or_jq,
+        "grep_calls": len(grep_calls),
+        "raw_spill_greps": sum(1 for g in grep_calls if g["is_raw_spill"]),
+        "read_calls": len(read_calls),
+        "raw_spill_reads": sum(1 for r in read_calls if r["is_raw_spill"]),
+        "recall_calls": recall_calls,
+        "iso_raw_bytes": iso_raw_bytes,
+        "iso_out_bytes": iso_out_bytes,
+        "iso_cut_pct": iso_cut_pct,
+        "missing_facts": missing_facts,
+        "facts_passed": len(expected) - len(missing_facts),
+        "facts_total": len(expected),
+        "shell_calls": shell_calls,
+        "grep_trace": grep_calls,
+        "read_trace": read_calls,
+        "final_answer_preview": final_answer[:600],
+    }
+
+
+def render_report(
+    results: list[dict[str, Any]],
+    skipped: list[dict[str, str]],
+    model: str,
+    tkr_ver: str,
+    rtk_ver: str,
+) -> str:
+    today = dt.date.today().isoformat()
+    modes = ("raw", "rtk", "tkr")
+    agg: dict[str, dict[str, int]] = {}
+    for m in modes:
+        runs = [t["modes"][m] for t in results]
+        agg[m] = {
+            "total_tokens": sum(r["total_tokens"] for r in runs),
+            "prompt_tokens": sum(r["prompt_tokens"] for r in runs),
+            "candidate_tokens": sum(r["candidate_tokens"] for r in runs),
+            "turns": sum(r["turns"] for r in runs),
+            "shell_calls": sum(r["shell_call_count"] for r in runs),
+            "repeated": sum(r["repeated_shell_calls"] for r in runs),
+            "failed": sum(r["failed_shell_calls"] for r in runs),
+            "spills": sum(r.get("harness_spills", 0) for r in runs),
+            "redirects": sum(r.get("bypassed_redirects", 0) for r in runs),
+            "pipes_jq": sum(r.get("bypassed_pipes_or_jq", 0) for r in runs),
+            "greps": sum(r["grep_calls"] for r in runs),
+            "reads": sum(r["read_calls"] for r in runs),
+            "recalls": sum(r["recall_calls"] for r in runs),
+            "iso_raw_bytes": sum(r["iso_raw_bytes"] for r in runs),
+            "iso_out_bytes": sum(r["iso_out_bytes"] for r in runs),
+            "facts_passed": sum(r.get("facts_passed", 0) for r in runs),
+            "facts_total": sum(r.get("facts_total", 0) for r in runs),
+        }
+
+    def pct_saved(val: int, base: int) -> str:
+        if base <= 0:
+            return "0.0%"
+        return f"{(base - val) * 100.0 / base:.1f}%"
+
+    raw_tot = agg["raw"]["total_tokens"]
+    raw_iso = agg["raw"]["iso_raw_bytes"]
+    tkr_vs_raw = pct_saved(agg["tkr"]["total_tokens"], raw_tot)
+    tkr_vs_rtk = pct_saved(agg["tkr"]["total_tokens"], agg["rtk"]["total_tokens"])
+
+    lines = [
+        "# End-to-End Agentic Integration Benchmark (`raw` vs `rtk` vs `tkr`)",
+        "",
+        f"**Generated:** {today}  ",
+        f"**Model:** `{model}` (Google AI Studio Gemini API, `temperature=0.0`)  ",
+        f"**Versions:** `{tkr_ver}`, `{rtk_ver}`  ",
+        f"**Harness Simulation:** `HARNESS_SPILL_CHARS={HARNESS_SPILL_CHARS:,}` (mirrors Claude Code / Antigravity `stdout` truncation + temp spill file in all 3 modes)  ",
+        f"**Tasks Executed:** {len(results)} ({len(skipped)} skipped)  ",
+        "",
+        "### Executive Summary",
+        "",
+        f"- **Overall API Tokens:** `tkr` used **{agg['tkr']['total_tokens']:,}** tokens vs `raw` **{agg['raw']['total_tokens']:,}** (**{tkr_vs_raw}** saved) and `rtk` **{agg['rtk']['total_tokens']:,}** (**{tkr_vs_rtk}** fewer than `rtk`).",
+        f"- **Reliability:** `tkr` had **{agg['tkr']['failed']} failed** and **{agg['tkr']['repeated']} repeated** shell calls, compared to `rtk`'s **{agg['rtk']['failed']} failed** and **{agg['rtk']['repeated']} repeated** calls.",
+        f"- **Accuracy:** Ground-truth fact checks passed — `raw` {agg['raw']['facts_passed']}/{agg['raw']['facts_total']}, `rtk` {agg['rtk']['facts_passed']}/{agg['rtk']['facts_total']}, `tkr` {agg['tkr']['facts_passed']}/{agg['tkr']['facts_total']}.",
+        "",
+        "---",
+        "",
+        "## 1. Overall Session Totals (Real Gemini API Tokens)",
+        "",
+        "| Mode | Total API Tokens (vs `raw`) | Turns | Shell Calls | Repeated | Failed | Harness Spills | Grep / Read / Recall | Isolated `stdout` Cut | Accuracy |",
+        "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+
+    for m in modes:
+        a = agg[m]
+        iso_cut = pct_saved(a["iso_out_bytes"], raw_iso)
+        tok_cut = "baseline" if m == "raw" else f"**{pct_saved(a['total_tokens'], raw_tot)}**"
+        rec = f"{a['greps']} / {a['reads']} / {a['recalls']}"
+        acc = f"{a['facts_passed']}/{a['facts_total']}"
+        lines.append(
+            f"| `{m}` | {a['total_tokens']:,} ({tok_cut}) | {a['turns']} | {a['shell_calls']} | "
+            f"{a['repeated']} | {a['failed']} | {a['spills']} | {rec} | "
+            f"{a['iso_out_bytes']:,} B ({iso_cut}) | {acc} |"
+        )
+
+    lines.extend(["", "---", "", "## 2. Bottleneck & Behavior Diagnostics", ""])
+    for m in modes:
+        a = agg[m]
+        notes = []
+        if a["failed"] > 0:
+            notes.append(f"{a['failed']} failed CLI calls forced extra recovery turns")
+        if a["spills"] > 0:
+            notes.append(f"{a['spills']} outputs exceeded the {HARNESS_SPILL_CHARS:,}-char harness cap and spilled to disk")
+        if a["redirects"] > 0:
+            notes.append(f"{a['redirects']} file redirects (`>`) bypassed proxy compaction")
+        if a["pipes_jq"] > 0:
+            notes.append(f"{a['pipes_jq']} calls used explicit pipes/`--jq` self-filtering")
+        if a["greps"] or a["reads"]:
+            notes.append(f"model performed {a['greps']} `grep_file` and {a['reads']} `read_file` recovery calls")
+        if not notes:
+            notes.append("clean execution with zero failures, spills, or recovery reads")
+        lines.append(f"- **`{m}`:** " + "; ".join(notes) + ".")
+
+    lines.extend(["", "---", "", "## 3. Per-Task Breakdown", ""])
+
+    for t in results:
+        lines.extend(
+            [
+                f"### {t['title']} (`{t['id']}`)",
+                "",
+                "| Mode | API Total Tokens | Turns | Shell (Rep / Fail) | Harness Spills | Grep / Read / Recall | Isolated `stdout` (Cut) | Accuracy |",
+                "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+            ]
+        )
+        base_tok = t["modes"]["raw"]["total_tokens"]
+        for m in modes:
+            r = t["modes"][m]
+            cut_lbl = "baseline" if m == "raw" else pct_saved(r["total_tokens"], base_tok)
+            acc = f"{r.get('facts_passed', 0)}/{r.get('facts_total', 0)}"
+            lines.append(
+                f"| `{m}` | {r['total_tokens']:,} ({cut_lbl}) | {r['turns']} | "
+                f"{r['shell_call_count']} ({r['repeated_shell_calls']} / {r['failed_shell_calls']}) | "
+                f"{r.get('harness_spills', 0)} | "
+                f"{r['grep_calls']} / {r['read_calls']} / {r['recall_calls']} | "
+                f"{r['iso_out_bytes']:,} B / {r['iso_raw_bytes']:,} B (**{r['iso_cut_pct']}%**) | {acc} |"
+            )
+
+        lines.extend(["", "<details><summary>Command-by-command trace</summary>", ""])
+        for m in modes:
+            r = t["modes"][m]
+            lines.append(f"**`{m}` shell calls:**")
+            for c in r["shell_calls"]:
+                flags = []
+                if c["exit_code"] != 0:
+                    flags.append(f"exit {c['exit_code']}")
+                if c["repeated"]:
+                    flags.append("REPEATED")
+                if c["is_recall"]:
+                    flags.append("RECALL")
+                flag_str = f" _({', '.join(flags)})_" if flags else ""
+                lines.append(
+                    f"- `{c['command']}`: {c['raw_bytes']:,} B -> {c['out_bytes']:,} B{flag_str}"
+                )
+            if r["grep_trace"] or r["read_trace"]:
+                lines.append(
+                    f"- Recovery calls: {len(r['grep_trace'])} `grep_file`, {len(r['read_trace'])} `read_file`"
+                )
+            if r.get("missing_facts"):
+                lines.append(f"- Missing expected facts: {', '.join(r['missing_facts'])}")
+            lines.append("")
+        lines.extend(["</details>", ""])
+
+    if skipped:
+        lines.extend(["---", "", "## 4. Skipped Tasks", ""])
+        for s in skipped:
+            lines.append(f"- `{s['id']}` ({s['title']}): {s['reason']}")
+
+    lines.extend(
+        [
+            "",
+            "---",
+            "",
+            "## 5. Reproduce This Evaluation",
+            "",
+            "Anyone can run this exact 25-command benchmark using their own API key (Gemini, OpenAI / OpenRouter / Ollama, or Anthropic):",
+            "",
+            "```bash",
+            "cargo build --release --locked",
+            "",
+            "# Google AI Studio (Gemini)",
+            "export GEMINI_API_KEY=\"...\"",
+            "python3 scripts/bench/agent_eval.py --provider gemini --model gemini-3.1-flash-lite-preview",
+            "",
+            "# OpenAI / OpenRouter / Local Ollama (OpenAI-compatible)",
+            "export OPENAI_API_KEY=\"...\"",
+            "python3 scripts/bench/agent_eval.py --provider openai --model gpt-4o-mini",
+            "",
+            "# Anthropic (Claude)",
+            "export ANTHROPIC_API_KEY=\"...\"",
+            "python3 scripts/bench/agent_eval.py --provider anthropic --model claude-3-5-haiku-latest",
+            "```",
+            "",
+            "Optional flags: `--base-url <url>`, `--only <task_id,...>`, `--resume`, `--tkr-bin <path>`, `--rtk-bin <path>`, `--report <path>`.",
+        ]
+    )
+
+    return "\n".join(lines) + "\n"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Reproducible paired agent evaluation for raw vs rtk vs tkr"
+    )
+    parser.add_argument("--provider", choices=tuple(DEFAULT_ENDPOINTS), default="gemini")
+    parser.add_argument("--base-url", default="", help="Override API base URL (e.g. OpenRouter/Ollama)")
+    parser.add_argument("--model", default="", help="Model ID (defaults to provider standard)")
+    parser.add_argument("--tkr-bin", type=Path, default=DEFAULT_TKR_BIN)
+    parser.add_argument("--rtk-bin", default="rtk")
+    parser.add_argument("--report", type=Path, default=DEFAULT_REPORT)
+    parser.add_argument("--json-out", type=Path, default=DEFAULT_JSON_OUT)
+    parser.add_argument("--only", default="", help="Comma-separated task IDs to run")
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Reuse completed tasks/modes from --json-out if present",
+    )
+    args = parser.parse_args()
+
+    default_url, default_model, env_var = DEFAULT_ENDPOINTS[args.provider]
+    base_url = args.base_url or default_url
+    model = args.model or default_model
+    api_key = os.environ.get(env_var, "").strip()
+    if not api_key and not (args.provider == "openai" and args.base_url):
+        print(f"error: {env_var} environment variable is required for provider={args.provider}", file=sys.stderr)
+        return 2
+    if not args.tkr_bin.is_file():
+        print(f"error: tkr binary not found at {args.tkr_bin}", file=sys.stderr)
+        return 2
+    if shutil.which(args.rtk_bin) is None:
+        print(f"error: rtk binary '{args.rtk_bin}' not found in PATH", file=sys.stderr)
+        return 2
+
+    tkr_ver = subprocess.check_output([str(args.tkr_bin), "--version"], text=True).strip()
+    rtk_ver = subprocess.check_output([args.rtk_bin, "--version"], text=True).strip()
+
+    only_ids = {x.strip() for x in args.only.split(",") if x.strip()}
+    existing_by_id: dict[str, dict[str, Any]] = {}
+    if args.resume and args.json_out.is_file():
+        prev = json.loads(args.json_out.read_text())
+        for item in prev.get("results", []):
+            existing_by_id[item["id"]] = item
+
+    results: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
+
+    def save_progress() -> None:
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
+        args.json_out.write_text(
+            json.dumps({"results": results, "skipped": skipped}, indent=2)
+        )
+
+    for task in TASKS:
+        if only_ids and task["id"] not in only_ids:
+            continue
+        ok, reason = check_task_available(task)
+        if not ok:
+            print(f"[skip] {task['id']}: {reason}")
+            skipped.append({"id": task["id"], "title": task["title"], "reason": reason})
+            continue
+
+        print(f"[task] {task['id']} ({task['title']})")
+        mode_results: dict[str, Any] = dict(
+            existing_by_id.get(task["id"], {}).get("modes", {})
+        )
+        entry = {
+            "id": task["id"],
+            "title": task["title"],
+            "tool_group": task["tool_group"],
+            "modes": mode_results,
+        }
+        results.append(entry)
+        for mode in ("raw", "rtk", "tkr"):
+            if mode in mode_results:
+                print(f"  -> mode={mode} (resumed from cache)")
+                continue
+            print(f"  -> running mode={mode} ...", flush=True)
+            mode_results[mode] = run_task_in_mode(
+                task, mode, args.provider, api_key, base_url, model, args.tkr_bin, args.rtk_bin
+            )
+            save_progress()
+            mr = mode_results[mode]
+            print(
+                f"     turns={mr['turns']} tokens={mr['total_tokens']:,} "
+                f"shell={mr['shell_call_count']} rep={mr['repeated_shell_calls']} "
+                f"grep={mr['grep_calls']} fail={mr['failed_shell_calls']} "
+                f"iso_cut={mr['iso_cut_pct']}%"
+            )
+
+    save_progress()
+    report_md = render_report(results, skipped, f"{args.provider}:{model}", tkr_ver, rtk_ver)
+    args.report.parent.mkdir(parents=True, exist_ok=True)
+    args.report.write_text(report_md)
+    print(f"\nReport written to {args.report}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

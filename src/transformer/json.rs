@@ -211,9 +211,9 @@ fn is_k8s_noise_key(key: &str) -> bool {
     )
 }
 
-/// Returns true for GitLab API avatar and hypermedia boilerplate keys.
+/// Returns true for GitLab API avatar, hypermedia, and duplicate reference keys.
 fn is_gitlab_noise_key(key: &str) -> bool {
-    matches!(key, "avatar_url" | "gravatar_id" | "_links")
+    matches!(key, "avatar_url" | "gravatar_id" | "_links" | "references")
 }
 
 /// Returns true for GitLab zero-count or default-false boilerplate fields.
@@ -224,7 +224,12 @@ fn is_gitlab_default_noise(key: &str, val: &Value) -> bool {
             m.get("count").and_then(Value::as_u64) == Some(0)
                 && m.get("completed_count").and_then(Value::as_u64) == Some(0)
         }),
-        "locked" | "imported" => val.as_bool() == Some(false),
+        "upvotes" | "downvotes" | "user_notes_count" | "merge_requests_count" => {
+            val.as_u64() == Some(0)
+        }
+        "locked" | "imported" | "has_conflicts" | "draft" | "work_in_progress" | "bot" => {
+            val.as_bool() == Some(false)
+        }
         "imported_from" => val.as_str() == Some("none"),
         _ => false,
     }

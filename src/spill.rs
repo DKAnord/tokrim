@@ -2,7 +2,7 @@
 //!
 //! - **Tier-1**: When `raw >= 4 KB` and compaction saved `>= 1 KB`, `tkr` saves `raw`
 //!   to a private `0600` `.raw` file so the agent can inspect trimmed details with `grep`/`head`.
-//! - **Tier-2**: When `compacted > max_output_bytes` (32 KB default), `tkr` also caps
+//! - **Tier-2**: When `compacted > max_output_bytes` (20 KB default), `tkr` also caps
 //!   the returned output around any middle-of-log error lines and prints the `.raw` path.
 //!
 //! Expired `.raw` files (older than 24 hours) are pruned automatically on write.
@@ -34,12 +34,12 @@ pub struct SpillConfig {
     pub cap_utf8_on_overflow: bool,
 }
 
-/// Resolves the output byte budget from `TOKRIM_MAX_BYTES` (default `32_768`).
+/// Resolves the output byte budget from `TOKRIM_MAX_BYTES` (default `20_480`).
 pub fn default_max_output_bytes() -> usize {
     std::env::var("TOKRIM_MAX_BYTES")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(32_768)
+        .unwrap_or(20_480)
 }
 
 impl Default for SpillConfig {
