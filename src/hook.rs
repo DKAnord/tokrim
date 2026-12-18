@@ -126,6 +126,7 @@ pub fn rewrite_command(cmd: &str) -> Option<String> {
         "gh" => TargetTool::Gh,
         "glab" => TargetTool::Glab,
         "kubectl" => TargetTool::Kubectl,
+        "docker" => TargetTool::Docker,
         "curl" => TargetTool::Curl,
         "wget" => TargetTool::Wget,
         _ => return None,

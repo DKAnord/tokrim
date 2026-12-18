@@ -9,7 +9,8 @@ use std::path::Path;
 mod tools;
 pub(crate) use tools::gh_positional_subcommands;
 use tools::{
-    curl_has_bypass_flag, glab_positional_subcommands, is_gh_allowlisted, is_glab_allowlisted,
+    curl_has_bypass_flag, docker_format_value, docker_positional_subcommands,
+    glab_positional_subcommands, is_docker_allowlisted, is_gh_allowlisted, is_glab_allowlisted,
     is_kubectl_allowlisted, kubectl_output_format, kubectl_positional_subcommands,
     wget_should_bypass,
 };
@@ -20,6 +21,7 @@ pub enum TargetTool {
     Gh,
     Glab,
     Kubectl,
+    Docker,
     Curl,
     Wget,
     Unknown,
@@ -32,6 +34,7 @@ impl TargetTool {
             TargetTool::Gh => "gh",
             TargetTool::Glab => "glab",
             TargetTool::Kubectl => "kubectl",
+            TargetTool::Docker => "docker",
             TargetTool::Curl => "curl",
             TargetTool::Wget => "wget",
             TargetTool::Unknown => "unknown",
@@ -43,6 +46,7 @@ impl TargetTool {
             "gh" => TargetTool::Gh,
             "glab" => TargetTool::Glab,
             "kubectl" => TargetTool::Kubectl,
+            "docker" => TargetTool::Docker,
             "curl" => TargetTool::Curl,
             "wget" => TargetTool::Wget,
             _ => TargetTool::Unknown,
@@ -60,6 +64,8 @@ pub enum JsonProfile {
     GitLab,
     /// Strips Kubernetes `managedFields`, `last-applied-configuration` annotation, and empty fields.
     Kubernetes,
+    /// Strips Docker `GraphDriver` overlay paths, zero resource limits, and default-false flags.
+    Docker,
     /// Prunes empty values and collapses repeated spaces in strings.
     Generic,
 }
@@ -90,6 +96,7 @@ pub fn parse_invocation(argv: &[String]) -> Option<(TargetTool, Vec<String>)> {
         TargetTool::Gh
         | TargetTool::Glab
         | TargetTool::Kubectl
+        | TargetTool::Docker
         | TargetTool::Curl
         | TargetTool::Wget => Some((TargetTool::from_name(bin_name), argv[1..].to_vec())),
         TargetTool::Unknown => {
@@ -176,6 +183,36 @@ pub fn should_bypass(tool: TargetTool, args: &[String]) -> bool {
                 }
             }
             !is_kubectl_allowlisted(args)
+        }
+        TargetTool::Docker => {
+            let (cmd, sub) = docker_positional_subcommands(args);
+            let is_logs = cmd == "logs" || sub == "logs";
+            for arg in args {
+                if matches!(
+                    arg.as_str(),
+                    "--follow"
+                        | "-w"
+                        | "--watch"
+                        | "-i"
+                        | "--interactive"
+                        | "-t"
+                        | "--tty"
+                        | "--help"
+                        | "-h"
+                        | "--version"
+                        | "-v"
+                ) || (is_logs && arg == "-f")
+                {
+                    return true;
+                }
+            }
+            if let Some(fmt) = docker_format_value(args)
+                && fmt != "json"
+                && !fmt.starts_with("table")
+            {
+                return true;
+            }
+            !is_docker_allowlisted(args)
         }
         TargetTool::Curl => curl_has_bypass_flag(args),
         TargetTool::Wget => wget_should_bypass(args),
@@ -298,6 +335,19 @@ pub fn select_pipeline(tool: TargetTool, args: &[String], payload: &[u8]) -> Pip
                 }
                 _ => Pipeline::Passthrough,
             }
+        }
+        TargetTool::Docker => {
+            let (cmd, sub) = docker_positional_subcommands(args);
+            if docker_format_value(args) == Some("json") || cmd == "inspect" || sub == "inspect" {
+                return Pipeline::Json(JsonProfile::Docker);
+            }
+            if cmd == "logs" || sub == "logs" {
+                return Pipeline::Logs;
+            }
+            if cmd == "info" || (cmd == "system" && sub == "info") {
+                return Pipeline::Describe;
+            }
+            Pipeline::List
         }
         TargetTool::Curl | TargetTool::Wget => {
             let body = strip_http_headers_if_present(payload);

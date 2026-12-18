@@ -171,6 +171,86 @@ pub(super) fn is_kubectl_allowlisted(args: &[String]) -> bool {
     )
 }
 
+fn docker_flag_takes_value(flag: &str) -> bool {
+    matches!(
+        flag,
+        "-H" | "--host"
+            | "-c"
+            | "--context"
+            | "-l"
+            | "--log-level"
+            | "--config"
+            | "-p"
+            | "--project-name"
+            | "--env-file"
+            | "--profile"
+            | "--format"
+            | "--filter"
+            | "-n"
+            | "--tail"
+            | "--since"
+            | "--until"
+    )
+}
+
+/// Extracts the `--format <fmt>` / `--format=<fmt>` value when present in `docker` args.
+pub(super) fn docker_format_value(args: &[String]) -> Option<&str> {
+    for (idx, arg) in args.iter().enumerate() {
+        if arg == "--format" {
+            return args.get(idx + 1).map(String::as_str);
+        }
+        if let Some(rest) = arg.strip_prefix("--format=") {
+            return Some(rest);
+        }
+    }
+    None
+}
+
+fn docker_compose_flag_takes_value(flag: &str) -> bool {
+    flag == "-f" || flag == "--file" || docker_flag_takes_value(flag)
+}
+
+/// Extracts the first two positional subcommands from `docker` arguments (e.g. `("compose", "logs")`).
+pub(super) fn docker_positional_subcommands(args: &[String]) -> (&str, &str) {
+    let first = two_positional_subcommands(args, docker_flag_takes_value).0;
+    if first == "compose" {
+        return two_positional_subcommands(args, docker_compose_flag_takes_value);
+    }
+    two_positional_subcommands(args, docker_flag_takes_value)
+}
+
+/// Returns true when the `docker` subcommand is a read-only command on `tkr`'s allowlist.
+pub(super) fn is_docker_allowlisted(args: &[String]) -> bool {
+    let (cmd, sub) = docker_positional_subcommands(args);
+    if cmd == "stats" {
+        // Without `--no-stream`, `docker stats` streams indefinitely.
+        return args.iter().any(|a| a == "--no-stream");
+    }
+    matches!(
+        (cmd, sub),
+        (
+            "ps" | "images" | "logs" | "inspect" | "top" | "diff" | "history" | "info" | "search",
+            _
+        ) | ("compose", "ps" | "ls" | "images" | "top" | "logs")
+            | (
+                "container"
+                    | "image"
+                    | "network"
+                    | "volume"
+                    | "context"
+                    | "node"
+                    | "service"
+                    | "stack"
+                    | "builder",
+                "ls" | "ps"
+            )
+            | ("container" | "image" | "network" | "volume", "inspect")
+            | ("container", "logs" | "top" | "diff")
+            | ("image", "history")
+            | ("system", "df" | "info")
+    )
+}
+
 /// Returns true when `curl` flags write to a file, upload, inspect headers, or print metadata.
 pub(super) fn curl_has_bypass_flag(args: &[String]) -> bool {
     args.iter().any(|arg| {

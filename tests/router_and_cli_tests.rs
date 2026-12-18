@@ -674,3 +674,79 @@ fn expanded_readonly_subcommands_route_and_bypass_safely() {
         Some("tkr kubectl rollout history deploy/api")
     );
 }
+
+#[test]
+fn docker_allowlist_bypasses_mutations_and_routes_readonly_commands() {
+    use tokrim::hook::rewrite_command;
+
+    assert!(!should_bypass(TargetTool::Docker, &s(&["ps", "-a"])));
+    assert!(!should_bypass(TargetTool::Docker, &s(&["images"])));
+    assert!(!should_bypass(TargetTool::Docker, &s(&["logs", "web"])));
+    assert!(!should_bypass(TargetTool::Docker, &s(&["inspect", "web"])));
+    assert!(!should_bypass(
+        TargetTool::Docker,
+        &s(&["stats", "--no-stream"])
+    ));
+    assert!(!should_bypass(
+        TargetTool::Docker,
+        &s(&["compose", "-f", "compose.yml", "ps"])
+    ));
+    assert!(!should_bypass(TargetTool::Docker, &s(&["system", "df"])));
+
+    // Streaming, interactive, custom-format, and mutating commands must bypass.
+    assert!(should_bypass(
+        TargetTool::Docker,
+        &s(&["logs", "-f", "web"])
+    ));
+    assert!(should_bypass(
+        TargetTool::Docker,
+        &s(&["compose", "logs", "--follow"])
+    ));
+    assert!(should_bypass(TargetTool::Docker, &s(&["stats"])));
+    assert!(should_bypass(
+        TargetTool::Docker,
+        &s(&["ps", "--format", "{{.Names}}"])
+    ));
+    assert!(should_bypass(TargetTool::Docker, &s(&["run", "alpine"])));
+    assert!(should_bypass(
+        TargetTool::Docker,
+        &s(&["exec", "-it", "web", "sh"])
+    ));
+    assert!(should_bypass(TargetTool::Docker, &s(&["build", "."])));
+
+    assert_eq!(
+        select_pipeline(TargetTool::Docker, &s(&["inspect", "web"]), b"[{}]"),
+        Pipeline::Json(JsonProfile::Docker)
+    );
+    assert_eq!(
+        select_pipeline(
+            TargetTool::Docker,
+            &s(&["ps", "--format", "json"]),
+            b"{\"ID\":\"1\"}"
+        ),
+        Pipeline::Json(JsonProfile::Docker)
+    );
+    assert_eq!(
+        select_pipeline(TargetTool::Docker, &s(&["logs", "web"]), b"log\n"),
+        Pipeline::Logs
+    );
+    assert_eq!(
+        select_pipeline(TargetTool::Docker, &s(&["info"]), b"Server:\n"),
+        Pipeline::Describe
+    );
+    assert_eq!(
+        select_pipeline(TargetTool::Docker, &s(&["ps"]), b"CONTAINER ID\n"),
+        Pipeline::List
+    );
+
+    assert_eq!(
+        rewrite_command("docker ps -a").as_deref(),
+        Some("tkr docker ps -a")
+    );
+    assert_eq!(
+        rewrite_command("docker compose -f compose.yml ps").as_deref(),
+        Some("tkr docker compose -f compose.yml ps")
+    );
+    assert_eq!(rewrite_command("docker logs -f web"), None);
+    assert_eq!(rewrite_command("docker exec -it web sh"), None);
+}

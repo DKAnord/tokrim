@@ -127,6 +127,19 @@ fn compact_value(val: &mut Value, profile: JsonProfile) {
                 if profile == JsonProfile::Kubernetes && is_k8s_noise_key(&key) {
                     continue;
                 }
+                if profile == JsonProfile::Docker && is_docker_noise_key(&key) {
+                    continue;
+                }
+                if profile == JsonProfile::Docker
+                    && key == "Runtimes"
+                    && let Value::Object(ref mut runtimes) = child
+                {
+                    for rt in runtimes.values_mut() {
+                        if let Value::Object(rt_map) = rt {
+                            rt_map.remove("status");
+                        }
+                    }
+                }
                 if profile == JsonProfile::Kubernetes
                     && key == "annotations"
                     && let Value::Object(ref mut ann) = child
@@ -153,6 +166,9 @@ fn compact_value(val: &mut Value, profile: JsonProfile) {
                 }
                 compact_value(&mut child, profile);
                 if profile == JsonProfile::GitLab && is_gitlab_default_noise(&key, &child) {
+                    continue;
+                }
+                if profile == JsonProfile::Docker && is_docker_default_noise(&key, &child) {
                     continue;
                 }
                 if !is_empty_value(&child) {
@@ -209,6 +225,24 @@ fn is_k8s_noise_key(key: &str) -> bool {
         key,
         "managedFields" | "selfLink" | "uid" | "resourceVersion" | "generation"
     )
+}
+
+/// Returns true for Docker storage driver internals (`GraphDriver`, `ArgsEscaped`) that bloat `docker inspect`.
+fn is_docker_noise_key(key: &str) -> bool {
+    matches!(key, "GraphDriver" | "ArgsEscaped")
+}
+
+/// Returns true for Docker zero resource limits and default-false state/config flags.
+/// Preserves `ExitCode` and `Running` so container failure diagnostics remain intact.
+fn is_docker_default_noise(key: &str, val: &Value) -> bool {
+    match key {
+        "OOMKilled" | "Paused" | "Restarting" | "Dead" | "Privileged" | "PublishAllPorts"
+        | "ReadonlyRootfs" | "Tty" | "OpenStdin" | "StdinOnce" | "AttachStdin" | "AttachStdout"
+        | "AttachStderr" => val.as_bool() == Some(false),
+        "CpuShares" | "CpuPeriod" | "CpuQuota" | "Memory" | "MemorySwap" | "MemoryReservation"
+        | "BlkioWeight" | "RestartCount" | "Pid" => val.as_u64() == Some(0),
+        _ => false,
+    }
 }
 
 /// Returns true for GitLab API avatar, hypermedia, and duplicate reference keys.

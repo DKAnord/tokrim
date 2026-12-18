@@ -443,3 +443,92 @@ fn html_strips_fragment_urls_wiki_edit_and_citation_links() {
     assert!(out.contains("memory safety"));
     assert!(out.contains("[rust-lang/rust](https://github.com/rust-lang/rust)"));
 }
+
+#[test]
+fn json_docker_inspect_strips_graphdriver_and_zero_defaults_while_keeping_exit_code() {
+    use serde_json::{Value, json};
+
+    let raw = serde_json::to_vec(&json!([{
+        "Id": "abc123",
+        "Name": "/api",
+        "GraphDriver": {
+            "Data": { "LowerDir": "/var/lib/docker/overlay2/very/long/layer/chain" },
+            "Name": "overlay2"
+        },
+        "RestartCount": 0,
+        "State": {
+            "Status": "exited",
+            "Running": false,
+            "Paused": false,
+            "Restarting": false,
+            "OOMKilled": false,
+            "Dead": false,
+            "Pid": 0,
+            "ExitCode": 137,
+            "Error": "out of memory"
+        },
+        "HostConfig": {
+            "Memory": 0,
+            "CpuShares": 0,
+            "Privileged": false
+        },
+        "Config": {
+            "Image": "ghcr.io/org/api:latest",
+            "Tty": false,
+            "AttachStdout": false
+        }
+    }]))
+    .unwrap();
+
+    let ctx = TransformContext {
+        tool: "docker",
+        args: &s(&["inspect", "api"]),
+    };
+    let res = JsonTransformer {
+        profile: JsonProfile::Docker,
+    }
+    .transform(&raw, &ctx);
+    assert!(res.compacted);
+
+    let parsed: Value = serde_json::from_slice(&res.output).unwrap();
+    let obj = &parsed[0];
+    assert!(obj.get("GraphDriver").is_none());
+    assert!(obj.get("RestartCount").is_none());
+    assert!(obj["State"].get("OOMKilled").is_none());
+    assert!(obj.get("HostConfig").is_none());
+    assert_eq!(obj["State"]["ExitCode"], 137);
+    assert_eq!(obj["State"]["Error"], "out of memory");
+    assert_eq!(obj["Config"]["Image"], "ghcr.io/org/api:latest");
+
+    // Verify `docker info --format json` strips `Runtimes.*.status` OCI spec dump while keeping `path`.
+    let info_raw = serde_json::to_vec(&json!({
+        "ServerVersion": "29.10.1",
+        "Runtimes": {
+            "io.containerd.runc.v2": {
+                "path": "runc",
+                "status": {
+                    "org.opencontainers.runtime-spec.features": "{\"mountOptions\":[\"async\",\"atime\"]}"
+                }
+            }
+        }
+    }))
+    .unwrap();
+    let info_ctx = TransformContext {
+        tool: "docker",
+        args: &s(&["info", "--format", "json"]),
+    };
+    let info_res = JsonTransformer {
+        profile: JsonProfile::Docker,
+    }
+    .transform(&info_raw, &info_ctx);
+    let info_parsed: Value = serde_json::from_slice(&info_res.output).unwrap();
+    assert_eq!(
+        info_parsed["Runtimes"]["io.containerd.runc.v2"]["path"],
+        "runc"
+    );
+    assert!(
+        info_parsed["Runtimes"]["io.containerd.runc.v2"]
+            .get("status")
+            .is_none()
+    );
+}

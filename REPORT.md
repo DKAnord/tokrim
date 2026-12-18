@@ -1,7 +1,7 @@
 # `tokrim` (`tkr`) Benchmark Report
 
-**Generated:** 2026-12-17  
-**Environment:** Linux (x86_64), `tkr 0.6.0`, `rtk 1.3.0`  
+**Generated:** 2026-12-18  
+**Environment:** Linux (x86_64), `tkr 0.7.2`, `rtk 1.3.0`  
 **Generator:** [`scripts/bench/run.py`](./scripts/bench/run.py) (from [`scripts/bench/targets.json`](./scripts/bench/targets.json) and [`scripts/bench/template.md`](./scripts/bench/template.md))  
 **Token estimate:** `~4 bytes/token` (`ceil(bytes / 4)`). Every run is piped (`| cat`) to match how AI agents capture `stdout`.
 
@@ -11,20 +11,20 @@
 
 | Tool | Targets | Raw (Est. Tok) | `rtk` (Cut) | `tkr` (Cut) | Detailed Report |
 | :--- | ---: | ---: | ---: | ---: | :--- |
-| `gh` | 10 | 291,981 B (~72,996 tok) | 282,486 B (3.3%) | 62,245 B (**78.7%**) | [`reports/gh.md`](./reports/gh.md) |
-| `curl_wget` | 7 | 2,159,227 B (~539,807 tok) | 2,159,221 B (0.0%) | 123,862 B (**94.3%**) | [`reports/curl_wget.md`](./reports/curl_wget.md) |
-| `kubectl` | 8 | 165,779 B (~41,445 tok) | 164,719 B (0.6%) | 44,857 B (**72.9%**) | [`reports/kubectl.md`](./reports/kubectl.md) |
-| `glab` | 7 | 58,807 B (~14,702 tok) | 55,668 B (5.3%) | 46,506 B (**20.9%**) | [`reports/glab.md`](./reports/glab.md) |
+| `gh` | 10 | 291,981 B (~72,996 tok) | 282,486 B (3.3%) | 49,639 B (**83.0%**) | [`reports/gh.md`](./reports/gh.md) |
+| `curl_wget` | 7 | 2,159,583 B (~539,896 tok) | 2,159,577 B (0.0%) | 110,388 B (**94.9%**) | [`reports/curl_wget.md`](./reports/curl_wget.md) |
+| `glab` | 7 | 61,719 B (~15,430 tok) | 58,376 B (5.4%) | 35,253 B (**42.9%**) | [`reports/glab.md`](./reports/glab.md) |
+| `docker` | 7 | 14,727 B (~3,682 tok) | 14,247 B (3.3%) | 6,859 B (**53.4%**) | [`reports/docker.md`](./reports/docker.md) |
 
-**Combined (32 targets):** Raw 2,675,794 B (~668,949 tok) → `tkr` 277,470 B (~69,368 tok) (**89.6%**) | `rtk` 2,662,094 B (~665,524 tok) (0.5%)
+**Combined (31 targets):** Raw 2,528,010 B (~632,003 tok) → `tkr` 202,139 B (~50,535 tok) (**92.0%**) | `rtk` 2,514,686 B (~628,672 tok) (0.5%)
 
-**Where both `rtk` and `tkr` succeeded (30 targets):** Raw 2,666,985 B (~666,747 tok) → `tkr` 270,061 B (~67,516 tok) (**89.9%**) | `rtk` 2,662,094 B (~665,524 tok) (0.2%)
+**Where both `rtk` and `tkr` succeeded (29 targets):** Raw 2,519,127 B (~629,782 tok) → `tkr` 195,303 B (~48,826 tok) (**92.2%**) | `rtk` 2,514,686 B (~628,672 tok) (0.2%)
 
 ---
 
 ## Per-Tool Reports
 
-- [GitHub CLI (`gh`) Benchmark Report](./reports/gh.md) — 10 targets, **78.7%** saved
-- [HTTP (`curl` & `wget`) Benchmark Report](./reports/curl_wget.md) — 7 targets, **94.3%** saved
-- [Kubernetes (`kubectl`) Benchmark Report](./reports/kubectl.md) — 8 targets, **72.9%** saved
-- [GitLab CLI (`glab`) Benchmark Report](./reports/glab.md) — 7 targets, **20.9%** saved
+- [GitHub CLI (`gh`) Benchmark Report](./reports/gh.md) — 10 targets, **83.0%** saved
+- [HTTP (`curl` & `wget`) Benchmark Report](./reports/curl_wget.md) — 7 targets, **94.9%** saved
+- [GitLab CLI (`glab`) Benchmark Report](./reports/glab.md) — 7 targets, **42.9%** saved
+- [Docker CLI (`docker`) Benchmark Report](./reports/docker.md) — 7 targets, **53.4%** saved

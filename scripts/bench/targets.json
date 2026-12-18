@@ -213,6 +213,55 @@
           "cmd": ["glab", "api", "projects/gitlab-org%2Fcli/pipelines?per_page=10"]
         }
       ]
+    },
+    {
+      "id": "docker",
+      "title": "Docker CLI (`docker`) Benchmark Report",
+      "report_path": "reports/docker.md",
+      "requires_bin": "docker",
+      "preflight": ["docker", "info"],
+      "notes": [
+        "Skipped automatically when no Docker daemon is reachable.",
+        "`inspect` and `--format json` use `JsonProfile::Docker` to strip `GraphDriver` overlay paths, zero resource limits, and default-false state/config flags while preserving `ExitCode` and `Error`.",
+        "`logs` / `compose logs` use `LogsTransformer` (bypassed on `-f`/`--follow`), `info` uses `DescribeTransformer`, and `ps`/`images`/`network ls`/`system df` use `ListTransformer`."
+      ],
+      "targets": [
+        {
+          "category": "docker-info",
+          "name": "docker_info",
+          "cmd": ["docker", "info"]
+        },
+        {
+          "category": "docker-json",
+          "name": "docker_info_json",
+          "cmd": ["docker", "info", "--format", "json"]
+        },
+        {
+          "category": "docker-ps",
+          "name": "docker_ps",
+          "cmd": ["docker", "ps", "-a"]
+        },
+        {
+          "category": "docker-img",
+          "name": "docker_images",
+          "cmd": ["docker", "images"]
+        },
+        {
+          "category": "docker-net",
+          "name": "docker_network_ls",
+          "cmd": ["docker", "network", "ls"]
+        },
+        {
+          "category": "docker-vol",
+          "name": "docker_volume_ls",
+          "cmd": ["docker", "volume", "ls"]
+        },
+        {
+          "category": "docker-df",
+          "name": "docker_system_df",
+          "cmd": ["docker", "system", "df"]
+        }
+      ]
     }
   ]
 }

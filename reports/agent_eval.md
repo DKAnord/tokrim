@@ -4,13 +4,13 @@
 **Model:** `gemini:gemini-3.1-flash-lite-preview` (Google AI Studio Gemini API, `temperature=0.0`)  
 **Versions:** `tkr 0.7.2`, `rtk 1.3.0`  
 **Harness Simulation:** `HARNESS_SPILL_CHARS=24,000` (mirrors Claude Code / Antigravity `stdout` truncation + temp spill file in all 3 modes)  
-**Tasks Executed:** 4 (1 skipped)  
+**Tasks Executed:** 5 (1 skipped)  
 
 ### Executive Summary
 
-- **Overall API Tokens:** `tkr` used **71,313** tokens vs `raw` **86,319** (**17.4%** saved) and `rtk` **285,132** (**75.0%** fewer than `rtk`).
+- **Overall API Tokens:** `tkr` used **75,060** tokens vs `raw` **92,467** (**18.8%** saved) and `rtk` **291,239** (**74.2%** fewer than `rtk`).
 - **Reliability:** `tkr` had **0 failed** and **0 repeated** shell calls, compared to `rtk`'s **16 failed** and **14 repeated** calls.
-- **Accuracy:** Ground-truth fact checks passed — `raw` 10/11, `rtk` 7/11, `tkr` 10/11.
+- **Accuracy:** Ground-truth fact checks passed — `raw` 11/13, `rtk` 8/13, `tkr` 11/13.
 
 ---
 
@@ -18,9 +18,9 @@
 
 | Mode | Total API Tokens (vs `raw`) | Turns | Shell Calls | Repeated | Failed | Harness Spills | Grep / Read / Recall | Isolated `stdout` Cut | Accuracy |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `raw` | 86,319 (baseline) | 8 | 25 | 0 | 0 | 9 | 0 / 0 / 0 | 1,398,983 B (0.0%) | 10/11 |
-| `rtk` | 285,132 (**-230.3%**) | 32 | 40 | 14 | 16 | 8 | 0 / 0 / 0 | 1,366,139 B (2.3%) | 7/11 |
-| `tkr` | 71,313 (**17.4%**) | 8 | 25 | 0 | 0 | 0 | 0 / 0 / 0 | 176,267 B (87.4%) | 10/11 |
+| `raw` | 92,467 (baseline) | 10 | 31 | 0 | 0 | 9 | 0 / 0 / 0 | 1,412,053 B (0.0%) | 11/13 |
+| `rtk` | 291,239 (**-215.0%**) | 34 | 46 | 14 | 16 | 8 | 0 / 0 / 0 | 1,378,728 B (2.4%) | 8/13 |
+| `tkr` | 75,060 (**18.8%**) | 10 | 31 | 0 | 0 | 0 | 0 / 0 / 0 | 181,468 B (87.1%) | 11/13 |
 
 ---
 
@@ -200,6 +200,45 @@
 
 </details>
 
+### Docker Daemon & Container Runtime Inspection (6 commands) (`docker_runtime_ops`)
+
+| Mode | API Total Tokens | Turns | Shell (Rep / Fail) | Harness Spills | Grep / Read / Recall | Isolated `stdout` (Cut) | Accuracy |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `raw` | 6,148 (baseline) | 2 | 6 (0 / 0) | 0 | 0 / 0 / 0 | 13,070 B / 13,070 B (**0.0%**) | 1/2 |
+| `rtk` | 6,107 (0.7%) | 2 | 6 (0 / 0) | 0 | 0 / 0 / 0 | 12,589 B / 13,070 B (**3.7%**) | 1/2 |
+| `tkr` | 3,747 (39.1%) | 2 | 6 (0 / 0) | 0 | 0 / 0 / 0 | 5,201 B / 13,070 B (**60.2%**) | 1/2 |
+
+<details><summary>Command-by-command trace</summary>
+
+**`raw` shell calls:**
+- `docker info`: 1,552 B -> 1,552 B
+- `docker info --format json`: 10,422 B -> 10,422 B
+- `docker ps -a`: 71 B -> 71 B
+- `docker images`: 544 B -> 544 B
+- `docker network ls`: 205 B -> 205 B
+- `docker system df`: 276 B -> 276 B
+- Missing expected facts: Server
+
+**`rtk` shell calls:**
+- `docker info`: 1,552 B -> 1,552 B
+- `docker info --format json`: 10,422 B -> 10,422 B
+- `docker ps -a`: 71 B -> 20 B
+- `docker images`: 544 B -> 114 B
+- `docker network ls`: 205 B -> 205 B
+- `docker system df`: 276 B -> 276 B
+- Missing expected facts: Server
+
+**`tkr` shell calls:**
+- `docker info`: 1,552 B -> 1,535 B
+- `docker info --format json`: 10,422 B -> 2,594 B
+- `docker ps -a`: 71 B -> 71 B
+- `docker images`: 544 B -> 520 B
+- `docker network ls`: 205 B -> 205 B
+- `docker system df`: 276 B -> 276 B
+- Missing expected facts: Server
+
+</details>
+
 ---
 
 ## 4. Skipped Tasks
@@ -228,4 +267,4 @@ export ANTHROPIC_API_KEY="..."
 python3 scripts/bench/agent_eval.py --provider anthropic --model claude-3-5-haiku-latest
 ```
 
-Optional flags: `--base-url <url>`, `--only <task_id,...>`, `--resume`, `--tkr-bin <path>`, `--rtk-bin <path>`, `--report <path>`.
+Optional flags: `--base-url <url>`, `--tool <gh|glab|kubectl|docker|curl_wget>`, `--only <task_id,...>`, `--resume`, `--tkr-bin <path>`, `--rtk-bin <path>`, `--report <path>`.
