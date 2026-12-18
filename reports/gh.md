@@ -1,7 +1,7 @@
 # GitHub CLI (`gh`) Benchmark Report
 
 **Generated:** 2026-12-18  
-**Environment:** Linux (x86_64), `tkr 0.7.2`, `rtk 1.3.0`  
+**Environment:** Linux (x86_64), `tkr 0.9.0`, `rtk 1.3.0`  
 **Token estimate:** `~4 bytes/token` (`ceil(bytes / 4)`). Every run is piped (`| cat`) to match how AI agents capture `stdout`.
 
 ---

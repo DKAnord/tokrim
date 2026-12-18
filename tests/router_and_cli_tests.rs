@@ -208,7 +208,10 @@ fn hook_rewrites_allowlisted_and_rtk_gh_curl_without_breaking_other_tools() {
     );
 
     // Must NOT touch other tools, bypassable flags, pipes, redirects, or already-tkr commands
-    assert_eq!(rewrite_command("rtk git status"), None);
+    assert_eq!(
+        rewrite_command("rtk git status"),
+        Some("tkr git status".to_string())
+    );
     assert_eq!(rewrite_command("cargo test"), None);
     assert_eq!(rewrite_command("gh auth status"), None);
     assert_eq!(rewrite_command("gh api repos/a/b --jq .name"), None);
@@ -749,4 +752,70 @@ fn docker_allowlist_bypasses_mutations_and_routes_readonly_commands() {
     );
     assert_eq!(rewrite_command("docker logs -f web"), None);
     assert_eq!(rewrite_command("docker exec -it web sh"), None);
+}
+
+#[test]
+fn git_allowlist_bypasses_mutations_and_routes_readonly_commands() {
+    use tokrim::hook::rewrite_command;
+
+    assert!(!should_bypass(TargetTool::Git, &s(&["diff"])));
+    assert!(!should_bypass(
+        TargetTool::Git,
+        &s(&["-C", "/tmp/repo", "diff", "HEAD~1"])
+    ));
+    assert!(!should_bypass(TargetTool::Git, &s(&["show", "HEAD"])));
+    assert!(!should_bypass(TargetTool::Git, &s(&["log", "-n", "10"])));
+    assert!(!should_bypass(TargetTool::Git, &s(&["status"])));
+    assert!(!should_bypass(TargetTool::Git, &s(&["branch", "-a"])));
+    assert!(!should_bypass(TargetTool::Git, &s(&["stash", "list"])));
+    assert!(!should_bypass(
+        TargetTool::Git,
+        &s(&["stash", "show", "-p"])
+    ));
+
+    // Mutating, plumbing, and already-short/machine-format flags must bypass.
+    assert!(should_bypass(
+        TargetTool::Git,
+        &s(&["status", "--porcelain"])
+    ));
+    assert!(should_bypass(TargetTool::Git, &s(&["status", "-s"])));
+    assert!(should_bypass(TargetTool::Git, &s(&["log", "--oneline"])));
+    assert!(should_bypass(TargetTool::Git, &s(&["log", "--format=%H"])));
+    assert!(should_bypass(TargetTool::Git, &s(&["diff", "--name-only"])));
+    assert!(should_bypass(TargetTool::Git, &s(&["branch", "-D", "old"])));
+    assert!(should_bypass(TargetTool::Git, &s(&["add", "."])));
+    assert!(should_bypass(TargetTool::Git, &s(&["commit", "-m", "msg"])));
+    assert!(should_bypass(TargetTool::Git, &s(&["push"])));
+
+    assert_eq!(
+        select_pipeline(TargetTool::Git, &s(&["diff"]), b"diff --git a/a b/a\n"),
+        Pipeline::Diff
+    );
+    assert_eq!(
+        select_pipeline(TargetTool::Git, &s(&["show", "HEAD"]), b"commit 123\n"),
+        Pipeline::Diff
+    );
+    assert_eq!(
+        select_pipeline(TargetTool::Git, &s(&["log", "-p"]), b"commit 123\n"),
+        Pipeline::Diff
+    );
+    assert_eq!(
+        select_pipeline(TargetTool::Git, &s(&["log", "-n", "5"]), b"commit 123\n"),
+        Pipeline::Git
+    );
+    assert_eq!(
+        select_pipeline(TargetTool::Git, &s(&["status"]), b"On branch main\n"),
+        Pipeline::Git
+    );
+    assert_eq!(
+        select_pipeline(TargetTool::Git, &s(&["branch", "-a"]), b"* main\n"),
+        Pipeline::List
+    );
+
+    assert_eq!(
+        rewrite_command("git diff HEAD~1").as_deref(),
+        Some("tkr git diff HEAD~1")
+    );
+    assert_eq!(rewrite_command("git status --porcelain"), None);
+    assert_eq!(rewrite_command("git commit -m test"), None);
 }

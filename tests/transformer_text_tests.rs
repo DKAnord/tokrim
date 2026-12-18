@@ -393,3 +393,58 @@ Looks good!\n";
     assert!(out.contains("edited:\ttrue"));
     assert!(out.contains("Looks good!"));
 }
+
+#[test]
+fn git_status_strips_hints_and_keeps_all_files() {
+    use tokrim::transformer::git::GitTransformer;
+
+    let raw = "\
+On branch main\n\
+Your branch is up to date with 'origin/main'.\n\
+\n\
+Changes not staged for commit:\n\
+  (use \"git add <file>...\" to update what will be committed)\n\
+  (use \"git restore <file>...\" to discard changes)\n\
+\tmodified:   src/main.rs\n\
+\n\
+Untracked files:\n\
+  (use \"git add <file>...\" to include in what will be committed)\n\
+\tsrc/new_file.rs\n";
+    let ctx = TransformContext {
+        tool: "git",
+        args: &s(&["status"]),
+    };
+    let res = GitTransformer.transform(raw.as_bytes(), &ctx);
+    let out = String::from_utf8(res.output).unwrap();
+    assert!(res.compacted);
+    assert!(!out.contains("use \"git add"));
+    assert!(!out.contains("use \"git restore"));
+    assert!(out.contains("On branch main"));
+    assert!(out.contains("modified:   src/main.rs"));
+    assert!(out.contains("src/new_file.rs"));
+}
+
+#[test]
+fn git_log_compacts_commits_preserving_sha_date_author_subject() {
+    use tokrim::transformer::git::GitTransformer;
+
+    let raw = "\
+commit 1ecda9e1234567890abcdef1234567890abcdef12 (HEAD -> main)\n\
+Author: Dev Dhanadiya <dev@example.com>\n\
+Date:   Fri Dec 18 19:38:00 2026 +0530\n\
+\n\
+    feat: expand read-only subcommands\n\
+\n\
+    Signed-off-by: Dev <dev@example.com>\n";
+    let ctx = TransformContext {
+        tool: "git",
+        args: &s(&["log", "-n", "1"]),
+    };
+    let res = GitTransformer.transform(raw.as_bytes(), &ctx);
+    let out = String::from_utf8(res.output).unwrap();
+    assert!(res.compacted);
+    assert_eq!(
+        out.trim(),
+        "1ecda9e123 | 2026-12-18 | Dev Dhanadiya | feat: expand read-only subcommands"
+    );
+}

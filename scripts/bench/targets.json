@@ -262,6 +262,50 @@
           "cmd": ["docker", "system", "df"]
         }
       ]
+    },
+    {
+      "id": "git",
+      "title": "Git CLI (`git`) Benchmark Report",
+      "report_path": "reports/git.md",
+      "requires_bin": "git",
+      "preflight": ["git", "rev-parse", "--is-inside-work-tree"],
+      "notes": [
+        "`git status` strips interactive `(use \"git ...\")` hint lines while preserving branch state and every modified/untracked file.",
+        "`git log` condenses default multi-line commit stanzas into `<sha10> | <YYYY-MM-DD> | <author> | <subject>` while passing `--oneline` and `--format` through untouched.",
+        "`git diff` and `git show` route to `DiffTransformer`, omitting large lockfile/generated hunks while preserving all source diffs and tiny lockfile-only commits."
+      ],
+      "targets": [
+        {
+          "category": "git-status",
+          "name": "git_status",
+          "cmd": ["git", "status"]
+        },
+        {
+          "category": "git-log",
+          "name": "git_log_20",
+          "cmd": ["git", "log", "-n", "20"]
+        },
+        {
+          "category": "git-log-p",
+          "name": "git_log_patch_5",
+          "cmd": ["git", "log", "-n", "5", "-p"]
+        },
+        {
+          "category": "git-show",
+          "name": "git_show_head",
+          "cmd": ["git", "show", "HEAD"]
+        },
+        {
+          "category": "git-diff",
+          "name": "git_diff_prev",
+          "cmd": ["git", "diff", "HEAD~3..HEAD"]
+        },
+        {
+          "category": "git-branch",
+          "name": "git_branch_list",
+          "cmd": ["git", "branch", "-a"]
+        }
+      ]
     }
   ]
 }

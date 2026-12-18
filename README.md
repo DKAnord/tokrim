@@ -1,6 +1,6 @@
 # tokrim (`tkr`)
 
-**Strip noise from `gh`, `glab`, `kubectl`, `docker`, `curl`, and `wget` output before your AI coding agent reads it.**
+**Strip noise from `gh`, `glab`, `kubectl`, `docker`, `git`, `curl`, and `wget` output before your AI coding agent reads it.**
 
 [![CI](https://github.com/devxdh/tokrim/actions/workflows/ci.yml/badge.svg)](https://github.com/devxdh/tokrim/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/devxdh/tokrim)](https://github.com/devxdh/tokrim/releases)
@@ -14,7 +14,7 @@
 
 When an AI agent runs `gh run view --log`, `gh pr view`, `gh api`, or `curl`, most of what comes back is noise: website navbars, `<script>` tags, base64 images, bot footers, RFC3339 timestamps, and null JSON fields.
 
-`tkr` is a small, single-binary Rust proxy that sits in front of `gh`, `glab`, `kubectl`, `docker`, `curl`, and `wget`. It cleans output locally using fixed format rules—while keeping code blocks, error traces, valid JSON, and exit codes intact, and saving the raw output to disk if the agent ever needs to `grep` something back.
+`tkr` is a small, single-binary Rust proxy that sits in front of `gh`, `glab`, `kubectl`, `docker`, `git`, `curl`, and `wget`. It cleans output locally using fixed format rules—while keeping code blocks, error traces, valid JSON, and exit codes intact, and saving the raw output to disk if the agent ever needs to `grep` something back.
 
 ---
 
@@ -141,7 +141,8 @@ Measured on live GitHub, GitLab, Kubernetes, and HTTPS targets (see [REPORT.md](
 | `gh run view --log` / `--log-failed`, `glab ci trace`, `kubectl logs` / `describe`, `docker logs` / `info` | **CI & Pod Logs** | Strips ANSI colors, RFC3339 timestamps, and `##[group]` markers; groups `<job>\t<step>\t` lines under one header per step; collapses duplicate lines into `(xN)`. |
 | `gh api`, `gh ... --json`, `glab api`, `kubectl get -o json`, `docker inspect` / `--format json`, HTTP JSON | **JSON** | Drops `null`, empty strings/arrays/objects, and noisy GitHub/GitLab/Kubernetes/Docker boilerplate (`*_url`, `avatar_url`, `_links`, `managedFields`, `GraphDriver`, duplicated PR repos). Keeps `stdout` valid JSON even above 20 KB by structurally trimming oversized arrays. |
 | `curl`, `wget -O-` (HTML) | **HTML** | Isolates `<main>`/`<article>` when present; drops `<script>`, `<style>`, `<nav>`, `<footer>`, `<aside>`, `<svg>`; converts headings, lists, links, tables, and `<pre><code class="language-...">` blocks to Markdown. |
-| `gh pr diff`, `glab mr diff` | **Diff** | Replaces lockfile (`Cargo.lock`, `package-lock.json`, `yarn.lock`, etc.) and generated/minified (`*.min.js`, `*.snap`, `*.pb.go`, `*.map`) hunks with one-line summaries; keeps source diffs intact. |
+| `gh pr diff`, `glab mr diff`, `git diff`, `git show`, `git log -p` | **Diff** | Replaces lockfile (`Cargo.lock`, `package-lock.json`, `yarn.lock`, etc.) and generated/minified (`*.min.js`, `*.snap`, `*.pb.go`, `*.map`) hunks with one-line summaries; keeps source diffs intact (and keeps tiny lockfile-only diffs inline). |
+| `git status`, `git log` | **Git** | Strips `(use "git ...")` hints from `git status` without hiding any file; condenses `git log` stanzas into `<sha10> \| <YYYY-MM-DD> \| <author> \| <subject>`. |
 | `gh`/`glab` lists, `gh pr checks`, `gh search`, `kubectl get`/`events`/`top`, `docker ps`/`images`/`system df` | **List** | Collapses tab or multi-space padding into ` \| `-separated columns, trims `YYYY-MM-DDTHH:MM:SSZ` timestamps to `YYYY-MM-DD`, and summarizes passing `gh pr checks` while keeping failing rows. |
 | `<cmd> \| tkr pipe` | **Auto-sniff** | Detects JSON, HTML, diffs, CI logs, or Markdown from `stdin` (or accepts `--json`, `--html`, `--md`, `--log`, `--diff`, `--list`). |
 
