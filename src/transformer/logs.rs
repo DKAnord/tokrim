@@ -146,11 +146,17 @@ pub(crate) fn starts_with_rfc3339_timestamp(line: &str) -> bool {
         && b[13] == b':'
         && b[16] == b':'
         && b[0..4].iter().all(u8::is_ascii_digit)
+        && b[5..7].iter().all(u8::is_ascii_digit)
+        && b[8..10].iter().all(u8::is_ascii_digit)
+        && b[11..13].iter().all(u8::is_ascii_digit)
+        && b[14..16].iter().all(u8::is_ascii_digit)
+        && b[17..19].iter().all(u8::is_ascii_digit)
 }
 
 /// Strips leading GitHub Actions / RFC3339 timestamps like `2026-12-10T12:00:01.1000000Z `.
 fn strip_iso_timestamp(line: &str) -> &str {
     if starts_with_rfc3339_timestamp(line)
+        && line.is_char_boundary(19)
         && let Some(z_pos) = line[19..].find('Z')
     {
         let after_z = 19 + z_pos + 1;

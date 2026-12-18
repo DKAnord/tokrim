@@ -549,3 +549,22 @@ fn router_and_hook_support_kubectl_allowlist_and_bypass_rules() {
     assert_eq!(rewrite_command("kubectl logs -f api-123"), None);
     assert_eq!(rewrite_command("kubectl exec -it api-123 -- sh"), None);
 }
+
+#[test]
+fn hook_handles_windows_exe_and_backslash_paths() {
+    use tokrim::hook::rewrite_command;
+
+    assert_eq!(rewrite_command(r"C:\bin\tkr.exe gh pr view 1"), None);
+    assert_eq!(
+        rewrite_command("tkr.exe curl -sL https://example.com"),
+        None
+    );
+    assert_eq!(
+        rewrite_command("gh.exe pr view 1").as_deref(),
+        Some("tkr gh.exe pr view 1")
+    );
+    assert_eq!(
+        rewrite_command("rtk.exe curl -sL https://example.com").as_deref(),
+        Some("tkr curl -sL https://example.com")
+    );
+}

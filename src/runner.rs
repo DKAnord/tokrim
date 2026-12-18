@@ -67,18 +67,23 @@ pub fn find_upstream_binary(target_name: &str) -> Option<PathBuf> {
     None
 }
 
-/// Checks whether `dir/target_name` (or `.exe` on Windows) exists as a regular file.
+/// Checks whether `dir/target_name` (preferring `.exe`/`.cmd`/`.bat` on Windows) exists as a regular file.
 fn resolve_candidate(dir: &std::path::Path, target_name: &str) -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        let lower = target_name.to_ascii_lowercase();
+        if !lower.ends_with(".exe") && !lower.ends_with(".cmd") && !lower.ends_with(".bat") {
+            for ext in ["exe", "cmd", "bat"] {
+                let candidate = dir.join(format!("{}.{}", target_name, ext));
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
     let direct = dir.join(target_name);
     if direct.is_file() {
         return Some(direct);
-    }
-    #[cfg(windows)]
-    if !target_name.ends_with(".exe") {
-        let with_exe = dir.join(format!("{}.exe", target_name));
-        if with_exe.is_file() {
-            return Some(with_exe);
-        }
     }
     None
 }

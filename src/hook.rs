@@ -103,20 +103,26 @@ pub fn rewrite_command(cmd: &str) -> Option<String> {
     let tokens: Vec<String> = split_shell_words(trimmed)?;
     let first = tokens.first()?.as_str();
 
-    // Never touch commands already prefixed with `tkr` or explicit bypasses.
-    if first == "tkr" || first.ends_with("/tkr") {
+    // Never touch commands already prefixed with `tkr` (including path/Windows `.exe` forms).
+    let first_base = first.rsplit(['/', '\\']).next().unwrap_or(first);
+    let first_name = first_base.strip_suffix(".exe").unwrap_or(first_base);
+    if first_name.eq_ignore_ascii_case("tkr") {
         return None;
     }
 
     // If `rtk`'s hook ran first and turned `gh`/`curl`/`wget` into `rtk gh ...`,
     // strip `rtk ` so `tkr` handles GitHub & HTTP regardless of hook execution order.
-    let (tool_str, tool_args) = if first == "rtk" && tokens.len() >= 2 {
+    let (tool_str, tool_args) = if first_name.eq_ignore_ascii_case("rtk") && tokens.len() >= 2 {
         (tokens[1].as_str(), &tokens[2..])
     } else {
         (first, &tokens[1..])
     };
 
-    let tool = match tool_str {
+    let tool_base = tool_str
+        .strip_suffix(".exe")
+        .unwrap_or(tool_str)
+        .to_ascii_lowercase();
+    let tool = match tool_base.as_str() {
         "gh" => TargetTool::Gh,
         "glab" => TargetTool::Glab,
         "kubectl" => TargetTool::Kubectl,
@@ -129,8 +135,8 @@ pub fn rewrite_command(cmd: &str) -> Option<String> {
         return None;
     }
 
-    let rest = if first == "rtk" {
-        trimmed.strip_prefix("rtk")?.trim_start()
+    let rest = if first_name.eq_ignore_ascii_case("rtk") {
+        trimmed.strip_prefix(first)?.trim_start()
     } else {
         trimmed
     };

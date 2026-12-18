@@ -327,3 +327,16 @@ v1.140.0\tv1.140.0\tabout 1 day ago\n";
     assert!(out.contains("gitlab-org/cli!4785 | chore(deps): update | (main) <- (renovate/jwt)\n"));
     assert!(out.contains("v1.140.0 | 1 day ago\n"));
 }
+
+#[test]
+fn logs_handles_non_ascii_near_timestamp_boundary_without_panicking() {
+    let raw = "2026-12-10T12:00:\u{00e9}Z first line\n2026-12-10T12:00:0\u{00e9}Z second line\n";
+    let ctx = TransformContext {
+        tool: "gh",
+        args: &s(&["run", "view", "--log"]),
+    };
+    let res = LogsTransformer.transform(raw.as_bytes(), &ctx);
+    let out = String::from_utf8(res.output).unwrap();
+    assert!(out.contains("first line"));
+    assert!(out.contains("second line"));
+}
