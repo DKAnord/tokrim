@@ -176,7 +176,10 @@ fn cli_supports_version_help_and_completions() {
     let help = Command::new(tkr_bin).arg("--help").output().unwrap();
     assert!(help.status.success());
     let help_out = String::from_utf8_lossy(&help.stdout);
-    assert!(help_out.contains("Usage:") && help_out.contains("tkr <gh|glab|kubectl|curl|wget>"));
+    assert!(
+        help_out.contains("Usage:")
+            && help_out.contains("tkr <gh|glab|kubectl|docker|git|curl|wget>")
+    );
 
     let comp = Command::new(tkr_bin)
         .args(["completions", "bash"])
@@ -818,4 +821,17 @@ fn git_allowlist_bypasses_mutations_and_routes_readonly_commands() {
     );
     assert_eq!(rewrite_command("git status --porcelain"), None);
     assert_eq!(rewrite_command("git commit -m test"), None);
+}
+
+#[test]
+fn cli_update_dry_run_detects_installer_cleanly() {
+    use std::process::Command;
+
+    let out = Command::new(env!("CARGO_BIN_EXE_tkr"))
+        .args(["update", "--dry-run"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains("[dry-run] detected "));
 }

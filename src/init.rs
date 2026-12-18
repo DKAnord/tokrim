@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use crate::runner;
 
 mod hooks;
+pub mod rtk;
 pub use hooks::{apply_hook, resolve_tkr_hook_command};
 
 const RULE_BLOCK: &str = "\
@@ -103,6 +104,7 @@ pub fn run_init(args: &[String]) -> i32 {
     let mut dry_run = false;
     let mut auto_yes = false;
     let mut install_hook = false;
+    let mut exclude_rtk = false;
     let mut include_code_mode = false;
     let mut project_only = false;
     let mut explicit: Vec<AgentTarget> = Vec::new();
@@ -113,6 +115,7 @@ pub fn run_init(args: &[String]) -> i32 {
             "--dry-run" => dry_run = true,
             "--yes" | "-y" => auto_yes = true,
             "--hook" => install_hook = true,
+            "--exclude-rtk" => exclude_rtk = true,
             "--code-mode" => include_code_mode = true,
             "--project" | "--local" => project_only = true,
             "--all" => select_all = true,
@@ -160,7 +163,7 @@ pub fn run_init(args: &[String]) -> i32 {
             .collect()
     };
 
-    if targets.is_empty() {
+    if targets.is_empty() && !exclude_rtk {
         println!(
             "No installed agent config directories found in {}. Run `tkr init --all` or specify e.g. `--agy`, `--claude`, `--codex`.",
             home.display()
@@ -316,6 +319,31 @@ pub fn run_init(args: &[String]) -> i32 {
                     eprintln!("tkr init: failed to install {} hook: {}", target.name(), e);
                     return 1;
                 }
+            }
+        }
+    }
+
+    if exclude_rtk {
+        let rtk_cfg = rtk::resolve_rtk_config_path(&home);
+        match rtk::apply_rtk_exclusions_to_path(&rtk_cfg, dry_run) {
+            Ok(InitOutcome::Created(p)) | Ok(InitOutcome::Appended(p)) => {
+                println!("[rtk]     excluded tkr-owned tools in {}", p.display());
+            }
+            Ok(InitOutcome::AlreadyPresent(p)) => {
+                println!(
+                    "[ok]      rtk already excludes all tkr-owned tools ({})",
+                    p.display()
+                );
+            }
+            Ok(InitOutcome::WouldModify(p)) => {
+                println!(
+                    "[dry-run] would add tkr-owned tools to [hooks].exclude_commands in {}",
+                    p.display()
+                );
+            }
+            Err(e) => {
+                eprintln!("tkr init: failed to update rtk config: {}", e);
+                return 1;
             }
         }
     }
@@ -498,10 +526,31 @@ fn run_project_init(
 pub fn run_doctor() -> i32 {
     println!("tkr {} doctor\n", env!("CARGO_PKG_VERSION"));
     println!("Upstream binaries in PATH:");
-    for tool in ["gh", "glab", "kubectl", "curl", "wget"] {
+    for tool in ["gh", "glab", "kubectl", "docker", "git", "curl", "wget"] {
         match runner::find_upstream_binary(tool) {
             Some(p) => println!("  [ok]    {:<7} -> {}", tool, p.display()),
             None => println!("  [miss]  {:<7} not found in PATH", tool),
+        }
+    }
+
+    if let Some(rtk_bin) = runner::find_upstream_binary("rtk") {
+        println!("\nRTK coexistence ({}):", rtk_bin.display());
+        if let Some(home) = home_dir() {
+            let rtk_cfg = rtk::resolve_rtk_config_path(&home);
+            let missing = rtk::missing_rtk_exclusions(&rtk_cfg);
+            if missing.is_empty() {
+                println!(
+                    "  [ok]    rtk excludes all {} tkr-owned tools ({})",
+                    rtk::TKR_OWNED_TOOLS.len(),
+                    rtk_cfg.display()
+                );
+            } else {
+                println!("  [warn]  rtk still intercepts: {}", missing.join(", "));
+                println!(
+                    "          Run `tkr init --exclude-rtk` to add them to {}",
+                    rtk_cfg.display()
+                );
+            }
         }
     }
 
@@ -602,9 +651,10 @@ fn print_help() {
            --cursor     Cursor (~/.cursor/rules/tokrim.mdc)\n  \
            --windsurf   Windsurf (~/.codeium/windsurf/memories/global_rules.md)\n  \
            --project    Append tkr rules to ./AGENTS.md (for Groq CLI, Aider, etc.)\n  \
-           --hook       Also install PreToolUse hook (Antigravity & Claude Code)\n  \
-           --code-mode  Also add agent-agnostic Code Mode efficiency rules\n  \
-           --yes, -y    Skip confirmation prompt\n  \
-           --dry-run    Preview changes without writing files"
+           --hook         Also install PreToolUse hook (Antigravity & Claude Code)\n  \
+           --exclude-rtk  Add tkr-owned tools to rtk's [hooks].exclude_commands\n  \
+           --code-mode    Also add agent-agnostic Code Mode efficiency rules\n  \
+           --yes, -y      Skip confirmation prompt\n  \
+           --dry-run      Preview changes without writing files"
     );
 }

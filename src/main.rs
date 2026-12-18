@@ -47,13 +47,14 @@ fn main() {
             "pipe" => exit(run_pipe(&argv[2..])),
             "stats" => exit(stats::run_stats(&argv[2..])),
             "completions" => exit(completions::run_completions(&argv[2..])),
+            "update" | "upgrade" => exit(run_update(&argv[2..])),
             _ => {}
         }
     }
 
     let Some((tool, args)) = router::parse_invocation(&argv) else {
         eprintln!(
-            "Usage: tkr <gh|glab|kubectl|curl|wget|pipe|init|doctor|stats|completions> [args...]"
+            "Usage: tkr <gh|glab|kubectl|docker|git|curl|wget|pipe|init|doctor|stats|update|completions> [args...]"
         );
         exit(2);
     };
@@ -230,22 +231,109 @@ fn exit_code_from_status(status: ExitStatus) -> i32 {
     1
 }
 
+/// Updates `tkr` using the active package manager (`brew`, `cargo`) or official installer.
+fn run_update(args: &[String]) -> i32 {
+    let mut dry_run = false;
+    for arg in args {
+        match arg.as_str() {
+            "--dry-run" | "--check" => dry_run = true,
+            "--help" | "-h" => {
+                println!(
+                    "Usage: tkr update [--dry-run]\n\n\
+                     Detects how tkr was installed (Homebrew, Cargo, or installer script)\n\
+                     and runs the matching upgrade command."
+                );
+                return 0;
+            }
+            other => {
+                eprintln!("tkr update: unknown option '{}'", other);
+                return 2;
+            }
+        }
+    }
+
+    let exe = std::env::current_exe().unwrap_or_default();
+    let exe_str = exe.to_string_lossy();
+    let (label, prog, cmd_args): (&str, &str, Vec<&str>) = if exe_str.contains("Cellar")
+        || exe_str.contains("linuxbrew")
+        || exe_str.contains("homebrew")
+    {
+        ("Homebrew", "brew", vec!["upgrade", "devxdh/tap/tkr"])
+    } else if exe_str.contains(".cargo") {
+        ("Cargo", "cargo", vec!["install", "tokrim", "--locked"])
+    } else {
+        #[cfg(unix)]
+        {
+            (
+                "install.sh",
+                "sh",
+                vec![
+                    "-c",
+                    "curl -fsSL https://raw.githubusercontent.com/devxdh/tokrim/main/install.sh | sh",
+                ],
+            )
+        }
+        #[cfg(not(unix))]
+        {
+            (
+                "install.ps1",
+                "powershell",
+                vec![
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-Command",
+                    "irm https://raw.githubusercontent.com/devxdh/tokrim/main/install.ps1 | iex",
+                ],
+            )
+        }
+    };
+
+    if dry_run {
+        println!(
+            "[dry-run] detected {} ({}) -> {} {}",
+            label,
+            exe.display(),
+            prog,
+            cmd_args.join(" ")
+        );
+        return 0;
+    }
+
+    println!(
+        "Updating tkr via {} ({} {})...",
+        label,
+        prog,
+        cmd_args.join(" ")
+    );
+    match std::process::Command::new(prog).args(&cmd_args).status() {
+        Ok(status) => exit_code_from_status(status),
+        Err(e) => {
+            eprintln!("tkr update: failed to run '{}': {}", prog, e);
+            1
+        }
+    }
+}
+
 /// Prints top-level `tkr --help` usage text.
 fn print_help() {
     println!(
-        "tkr {} — trim noisy gh, glab, kubectl, curl, and wget output for AI coding agents\n\n\
+        "tkr {} — trim noisy gh, glab, kubectl, docker, git, curl, and wget output for AI coding agents\n\n\
          Usage:\n  \
-           tkr <gh|glab|kubectl|curl|wget> [args...]\n  \
+           tkr <gh|glab|kubectl|docker|git|curl|wget> [args...]\n  \
            tkr <COMMAND>\n\n\
          Commands:\n  \
-           gh           Wrap GitHub CLI (pr/issue/run/api/diff/list/checks)\n  \
+           gh           Wrap GitHub CLI (pr/issue/run/workflow/api/diff/list/checks)\n  \
            glab         Wrap GitLab CLI (mr/issue/ci/api/release/repo)\n  \
-           kubectl      Wrap Kubernetes CLI (get/describe/logs/events/top)\n  \
+           kubectl      Wrap Kubernetes CLI (get/describe/logs/events/top/explain/rollout)\n  \
+           docker       Wrap Docker CLI (ps/images/logs/inspect/compose/info/stats)\n  \
+           git          Wrap Git CLI (diff/show/log/status/branch/stash)\n  \
            curl         Wrap curl HTTP requests (HTML/JSON)\n  \
            wget         Wrap wget stdout requests (-O- / -qO-)\n  \
            pipe         Auto-compact stdin from scripts (JSON/HTML/Diff/Logs/MD)\n  \
            init         Add tkr rules to AI agent global or project configs\n  \
-           doctor       Verify upstream binaries and agent configurations\n  \
+           doctor       Verify upstream binaries, rtk coexistence, and agent configs\n  \
+           update       Update tkr via Homebrew, Cargo, or the official installer\n  \
            stats        Show cumulative bytes and tokens saved\n  \
            completions  Generate shell completion scripts\n\n\
          Options:\n  \
