@@ -38,7 +38,7 @@ DEFAULT_TKR_BIN = ROOT / "target" / "release" / "tkr"
 DEFAULT_REPORT = ROOT / "reports" / "agent_eval.md"
 DEFAULT_JSON_OUT = ROOT / "target" / "agent_eval_results.json"
 
-SUPPORTED_TOOLS = ("gh", "glab", "kubectl", "curl", "wget")
+SUPPORTED_TOOLS = ("gh", "glab", "kubectl", "docker", "curl", "wget")
 # Realistic agent harness stdout cap (similar to Claude Code / Antigravity):
 # when stdout exceeds this, the harness spills it to a temp file and returns head+tail.
 HARNESS_SPILL_CHARS = 24_000
@@ -152,6 +152,24 @@ TASKS: list[dict[str, Any]] = [
             "4. `kubectl events -A`\n"
             "5. `kubectl api-resources`\n"
             "Summarize pod health, deployment count, node status, and any warning events."
+        ),
+    },
+    {
+        "id": "docker_runtime_ops",
+        "tool_group": "docker",
+        "title": "Docker Daemon & Container Runtime Inspection (6 commands)",
+        "requires": ["docker"],
+        "preflight": ["docker", "info"],
+        "expected_facts": ["Server", "overlay"],
+        "prompt": (
+            "Inspect the local Docker environment by running these 6 `docker` commands directly (one command per `run_shell` call, no pipes or redirects):\n"
+            "1. `docker info`\n"
+            "2. `docker info --format json`\n"
+            "3. `docker ps -a`\n"
+            "4. `docker images`\n"
+            "5. `docker network ls`\n"
+            "6. `docker system df`\n"
+            "Return a concise structured summary (Docker version/storage driver, runtimes, running/stopped containers, image count, networks, disk usage)."
         ),
     },
 ]
@@ -941,14 +959,29 @@ def render_report(
             "python3 scripts/bench/agent_eval.py --provider anthropic --model claude-3-5-haiku-latest",
             "```",
             "",
-            "Optional flags: `--base-url <url>`, `--only <task_id,...>`, `--resume`, `--tkr-bin <path>`, `--rtk-bin <path>`, `--report <path>`.",
+            "Optional flags: `--base-url <url>`, `--tool <gh|glab|kubectl|docker|curl_wget>`, `--only <task_id,...>`, `--resume`, `--tkr-bin <path>`, `--rtk-bin <path>`, `--report <path>`.",
         ]
     )
 
     return "\n".join(lines) + "\n"
 
 
+def load_dotenv(path: Path) -> None:
+    if not path.is_file():
+        return
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        key = k.strip()
+        val = v.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = val
+
+
 def main() -> int:
+    load_dotenv(ROOT / ".env")
     parser = argparse.ArgumentParser(
         description="Reproducible paired agent evaluation for raw vs rtk vs tkr"
     )
@@ -959,6 +992,7 @@ def main() -> int:
     parser.add_argument("--rtk-bin", default="rtk")
     parser.add_argument("--report", type=Path, default=DEFAULT_REPORT)
     parser.add_argument("--json-out", type=Path, default=DEFAULT_JSON_OUT)
+    parser.add_argument("--tool", default="", help="Comma-separated tool groups (gh,glab,kubectl,docker,curl_wget)")
     parser.add_argument("--only", default="", help="Comma-separated task IDs to run")
     parser.add_argument(
         "--resume",
@@ -985,6 +1019,7 @@ def main() -> int:
     rtk_ver = subprocess.check_output([args.rtk_bin, "--version"], text=True).strip()
 
     only_ids = {x.strip() for x in args.only.split(",") if x.strip()}
+    only_tools = {x.strip() for x in args.tool.split(",") if x.strip()}
     existing_by_id: dict[str, dict[str, Any]] = {}
     if args.resume and args.json_out.is_file():
         prev = json.loads(args.json_out.read_text())
@@ -1002,6 +1037,8 @@ def main() -> int:
 
     for task in TASKS:
         if only_ids and task["id"] not in only_ids:
+            continue
+        if only_tools and task["tool_group"] not in only_tools:
             continue
         ok, reason = check_task_available(task)
         if not ok:

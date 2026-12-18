@@ -1,1 +1,4 @@
 /target
+.env
+.env.*
+scripts/bench/__pycache__/
