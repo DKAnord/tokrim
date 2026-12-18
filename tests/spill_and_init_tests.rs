@@ -346,3 +346,62 @@ fn resolve_tkr_hook_command_formats_valid_command_cross_platform() {
     // Verify the non-interactive shell check runs cleanly without panicking.
     let _ = is_tkr_in_noninteractive_shell();
 }
+
+#[test]
+fn rtk_exclusions_preserve_toml_and_merge_idempotently() {
+    use tokrim::init::InitOutcome;
+    use tokrim::init::rtk::{
+        TKR_OWNED_TOOLS, apply_rtk_exclusions_to_path, merge_rtk_exclude_commands,
+        missing_rtk_exclusions, resolve_rtk_config_path,
+    };
+
+    // 1. Multi-line existing exclude_commands + comments + CRLF preserved
+    let existing = "[tracking]\r\nenabled = true\r\n\r\n[hooks]\r\n# user comment\r\nexclude_commands = [\r\n  \"ls\",\r\n  \"gh\",\r\n]\r\nsuppress_hook_warning = false\r\n";
+    let (merged, changed) = merge_rtk_exclude_commands(existing);
+    assert!(changed);
+    assert!(merged.contains("[tracking]"));
+    assert!(merged.contains("# user comment"));
+    assert!(merged.contains("suppress_hook_warning = false"));
+    assert!(merged.contains("\"ls\""));
+    for tool in TKR_OWNED_TOOLS {
+        assert!(merged.contains(&format!("\"{}\"", tool)));
+    }
+    // Idempotent second pass
+    let (second, changed2) = merge_rtk_exclude_commands(&merged);
+    assert!(!changed2);
+    assert_eq!(second, merged);
+
+    // 2. [hooks] section without exclude_commands inserts it cleanly
+    let no_key = "[hooks]\nsuppress_hook_warning = true\n";
+    let (inserted, changed_no_key) = merge_rtk_exclude_commands(no_key);
+    assert!(changed_no_key);
+    assert!(inserted.contains("exclude_commands = ["));
+    assert!(inserted.contains("suppress_hook_warning = true"));
+
+    // 3. File creation, dry-run, missing check, and idempotency on disk
+    let tmp = std::env::temp_dir().join(format!("tokrim-rtk-test-{}", fastrand::u64(..)));
+    let cfg_path = tmp.join("rtk").join("config.toml");
+    assert_eq!(
+        missing_rtk_exclusions(&cfg_path).len(),
+        TKR_OWNED_TOOLS.len()
+    );
+    assert!(matches!(
+        apply_rtk_exclusions_to_path(&cfg_path, true).unwrap(),
+        InitOutcome::WouldModify(_)
+    ));
+    assert!(!cfg_path.exists());
+    assert!(matches!(
+        apply_rtk_exclusions_to_path(&cfg_path, false).unwrap(),
+        InitOutcome::Created(_)
+    ));
+    assert!(missing_rtk_exclusions(&cfg_path).is_empty());
+    assert!(matches!(
+        apply_rtk_exclusions_to_path(&cfg_path, false).unwrap(),
+        InitOutcome::AlreadyPresent(_)
+    ));
+
+    let resolved = resolve_rtk_config_path(&tmp);
+    assert!(resolved.ends_with("config.toml"));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
