@@ -287,8 +287,9 @@ def main() -> int:
         out_path.write_text(render_tool_report(res, tool_template, env_line, date_str), encoding="utf-8")
         print(f"[wrote] {res['report_path']}")
 
-    (ROOT / "REPORT.md").write_text(render_root_report(results, root_template, env_line, date_str), encoding="utf-8")
-    print("[wrote] REPORT.md")
+    if not args.tool:
+        (ROOT / "REPORT.md").write_text(render_root_report(results, root_template, env_line, date_str), encoding="utf-8")
+        print("[wrote] REPORT.md")
     return 0
 
 

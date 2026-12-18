@@ -11,7 +11,7 @@
 | Category | Command | Raw (Est. Tok) | `rtk` (Cut) | `tkr` (Cut) |
 | :--- | :--- | ---: | ---: | ---: |
 | `docker-info` | `docker info` | 1,552 B (~388 tok) | 1,552 B (0%) | 1,535 B (**1%**) |
-| `docker-json` | `docker info --format json` | 10,422 B (~2,606 tok) | 10,422 B (0%) | 2,594 B (**75%**) |
+| `docker-json` | `docker info --format json` | 10,421 B (~2,606 tok) | 10,422 B (0%) | 2,594 B (**75%**) |
 | `docker-ps` | `docker ps -a` | 71 B (~18 tok) | 20 B (71%) | 71 B (**0%**) |
 | `docker-img` | `docker images` | 544 B (~136 tok) | 114 B (79%) | 520 B (**4%**) |
 | `docker-net` | `docker network ls` | 205 B (~52 tok) | 205 B (0%) | 205 B (**0%**) |
@@ -22,7 +22,7 @@
 
 ## Totals
 
-- **All 7 targets**: Raw 14,728 B (~3,682 tok) → `tkr` 6,859 B (~1,715 tok) (**53.4%**) | `rtk` 14,247 B (~3,562 tok) (3.3%)
+- **All 7 targets**: Raw 14,727 B (~3,682 tok) → `tkr` 6,859 B (~1,715 tok) (**53.4%**) | `rtk` 14,247 B (~3,562 tok) (3.3%)
 
 ---
 
