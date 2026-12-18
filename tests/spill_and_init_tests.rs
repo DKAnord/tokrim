@@ -207,7 +207,14 @@ fn init_hook_installs_agy_plugin_and_merges_claude_settings_safely() {
     let pre = merged["hooks"]["PreToolUse"].as_array().unwrap();
     assert_eq!(pre.len(), 2);
     assert_eq!(pre[0]["hooks"][0]["command"], "existing-hook");
-    assert_eq!(pre[1]["hooks"][0]["command"], "tkr hook claude");
+    let claude_cmd = pre[1]["hooks"][0]["command"].as_str().unwrap();
+    assert!(
+        claude_cmd.ends_with("tkr hook claude")
+            || claude_cmd.ends_with("tkr.exe\" hook claude")
+            || claude_cmd.ends_with("tkr.exe hook claude"),
+        "unexpected hook command: {}",
+        claude_cmd
+    );
 
     // Idempotent on second run
     assert_eq!(
@@ -324,4 +331,14 @@ fn spill_respects_cap_utf8_on_overflow_false() {
     assert!(outcome.pointer.is_some());
 
     let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn resolve_tkr_hook_command_formats_valid_command_cross_platform() {
+    use tokrim::init::{is_tkr_in_noninteractive_shell, resolve_tkr_hook_command};
+
+    let cmd = resolve_tkr_hook_command("antigravity");
+    assert!(cmd.ends_with(" hook antigravity"));
+    // Verify the non-interactive shell check runs cleanly without panicking.
+    let _ = is_tkr_in_noninteractive_shell();
 }
