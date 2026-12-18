@@ -24,12 +24,6 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
             ext: tar.gz
-          - target: x86_64-apple-darwin
-            os: macos-latest
-            ext: tar.gz
-          - target: aarch64-apple-darwin
-            os: macos-latest
-            ext: tar.gz
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             ext: zip
@@ -70,9 +64,39 @@ jobs:
           name: tkr-${{ matrix.target }}
           path: dist/*
 
+  build_macos:
+    name: Build (macOS universal targets)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-both
+
+      - name: Build and package macOS binaries
+        shell: bash
+        run: |
+          mkdir -p dist
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --release --locked --target "$target"
+            tar -C "target/$target/release" -czf "dist/tkr-$target.tar.gz" tkr
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tkr-macos
+          path: dist/*
+
   release:
     name: Publish GitHub Release
-    needs: build
+    needs: [build, build_macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
