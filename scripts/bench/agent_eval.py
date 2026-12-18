@@ -38,7 +38,7 @@ DEFAULT_TKR_BIN = ROOT / "target" / "release" / "tkr"
 DEFAULT_REPORT = ROOT / "reports" / "agent_eval.md"
 DEFAULT_JSON_OUT = ROOT / "target" / "agent_eval_results.json"
 
-SUPPORTED_TOOLS = ("gh", "glab", "kubectl", "docker", "curl", "wget")
+SUPPORTED_TOOLS = ("gh", "glab", "kubectl", "docker", "git", "curl", "wget")
 # Realistic agent harness stdout cap (similar to Claude Code / Antigravity):
 # when stdout exceeds this, the harness spills it to a temp file and returns head+tail.
 HARNESS_SPILL_CHARS = 24_000
@@ -170,6 +170,23 @@ TASKS: list[dict[str, Any]] = [
             "5. `docker network ls`\n"
             "6. `docker system df`\n"
             "Return a concise structured summary (Docker version/storage driver, runtimes, running/stopped containers, image count, networks, disk usage)."
+        ),
+    },
+    {
+        "id": "git_repo_ops",
+        "tool_group": "git",
+        "title": "Git History, Diff & Working Tree Inspection (5 commands)",
+        "requires": ["git"],
+        "preflight": ["git", "rev-parse", "--is-inside-work-tree"],
+        "expected_facts": ["1ecda9e", "tokrim"],
+        "prompt": (
+            f"Inspect the Git repository at `{ROOT}` by running these 5 `git` commands directly (one command per `run_shell` call, no pipes or redirects):\n"
+            f"1. `git -C {ROOT} status`\n"
+            f"2. `git -C {ROOT} log -n 15`\n"
+            f"3. `git -C {ROOT} show 1ecda9e`\n"
+            f"4. `git -C {ROOT} diff HEAD~3..HEAD`\n"
+            f"5. `git -C {ROOT} branch -a`\n"
+            "Return a concise structured summary (current branch, latest commit SHA/subject, what commit `1ecda9e` changed, and branches)."
         ),
     },
 ]

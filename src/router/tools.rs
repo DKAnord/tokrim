@@ -251,6 +251,51 @@ pub(super) fn is_docker_allowlisted(args: &[String]) -> bool {
     )
 }
 
+fn git_flag_takes_value(flag: &str) -> bool {
+    matches!(
+        flag,
+        "-C" | "-c"
+            | "--git-dir"
+            | "--work-tree"
+            | "--namespace"
+            | "--super-prefix"
+            | "--config-env"
+    )
+}
+
+/// Extracts the first two positional subcommands from `git` arguments (e.g. `("stash", "list")`).
+pub(super) fn git_positional_subcommands(args: &[String]) -> (&str, &str) {
+    two_positional_subcommands(args, git_flag_takes_value)
+}
+
+/// Returns true when the `git` subcommand is a read-only command on `tkr`'s allowlist.
+pub(super) fn is_git_allowlisted(args: &[String]) -> bool {
+    let (cmd, sub) = git_positional_subcommands(args);
+    if cmd == "branch" {
+        // Only allowlist read-only branch listing (reject -d/-D/-m/-M/-c/-C/--delete/--move/etc.).
+        return !args.iter().any(|a| {
+            matches!(
+                a.as_str(),
+                "-d" | "-D"
+                    | "-m"
+                    | "-M"
+                    | "-c"
+                    | "-C"
+                    | "--delete"
+                    | "--move"
+                    | "--copy"
+                    | "--set-upstream-to"
+                    | "--unset-upstream"
+                    | "--edit-description"
+            ) || a.starts_with("--set-upstream-to=")
+        });
+    }
+    matches!(
+        (cmd, sub),
+        ("diff" | "show" | "log" | "status", _) | ("stash", "list" | "show")
+    )
+}
+
 /// Returns true when `curl` flags write to a file, upload, inspect headers, or print metadata.
 pub(super) fn curl_has_bypass_flag(args: &[String]) -> bool {
     args.iter().any(|arg| {

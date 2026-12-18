@@ -10,9 +10,9 @@ mod tools;
 pub(crate) use tools::gh_positional_subcommands;
 use tools::{
     curl_has_bypass_flag, docker_format_value, docker_positional_subcommands,
-    glab_positional_subcommands, is_docker_allowlisted, is_gh_allowlisted, is_glab_allowlisted,
-    is_kubectl_allowlisted, kubectl_output_format, kubectl_positional_subcommands,
-    wget_should_bypass,
+    git_positional_subcommands, glab_positional_subcommands, is_docker_allowlisted,
+    is_gh_allowlisted, is_git_allowlisted, is_glab_allowlisted, is_kubectl_allowlisted,
+    kubectl_output_format, kubectl_positional_subcommands, wget_should_bypass,
 };
 
 /// Upstream CLI tool recognized by `tkr`.
@@ -22,6 +22,7 @@ pub enum TargetTool {
     Glab,
     Kubectl,
     Docker,
+    Git,
     Curl,
     Wget,
     Unknown,
@@ -35,6 +36,7 @@ impl TargetTool {
             TargetTool::Glab => "glab",
             TargetTool::Kubectl => "kubectl",
             TargetTool::Docker => "docker",
+            TargetTool::Git => "git",
             TargetTool::Curl => "curl",
             TargetTool::Wget => "wget",
             TargetTool::Unknown => "unknown",
@@ -47,6 +49,7 @@ impl TargetTool {
             "glab" => TargetTool::Glab,
             "kubectl" => TargetTool::Kubectl,
             "docker" => TargetTool::Docker,
+            "git" => TargetTool::Git,
             "curl" => TargetTool::Curl,
             "wget" => TargetTool::Wget,
             _ => TargetTool::Unknown,
@@ -77,6 +80,7 @@ pub enum Pipeline {
     Logs,
     Describe,
     Diff,
+    Git,
     List,
     Json(JsonProfile),
     Html,
@@ -97,6 +101,7 @@ pub fn parse_invocation(argv: &[String]) -> Option<(TargetTool, Vec<String>)> {
         | TargetTool::Glab
         | TargetTool::Kubectl
         | TargetTool::Docker
+        | TargetTool::Git
         | TargetTool::Curl
         | TargetTool::Wget => Some((TargetTool::from_name(bin_name), argv[1..].to_vec())),
         TargetTool::Unknown => {
@@ -213,6 +218,34 @@ pub fn should_bypass(tool: TargetTool, args: &[String]) -> bool {
                 return true;
             }
             !is_docker_allowlisted(args)
+        }
+        TargetTool::Git => {
+            for arg in args {
+                if matches!(
+                    arg.as_str(),
+                    "--help"
+                        | "-h"
+                        | "--version"
+                        | "--porcelain"
+                        | "--short"
+                        | "-s"
+                        | "--oneline"
+                        | "--name-only"
+                        | "--name-status"
+                        | "--numstat"
+                        | "--shortstat"
+                        | "--stat"
+                        | "--raw"
+                        | "-z"
+                ) || arg.starts_with("--format=")
+                    || arg.starts_with("--pretty=")
+                    || arg == "--format"
+                    || arg == "--pretty"
+                {
+                    return true;
+                }
+            }
+            !is_git_allowlisted(args)
         }
         TargetTool::Curl => curl_has_bypass_flag(args),
         TargetTool::Wget => wget_should_bypass(args),
@@ -348,6 +381,18 @@ pub fn select_pipeline(tool: TargetTool, args: &[String], payload: &[u8]) -> Pip
                 return Pipeline::Describe;
             }
             Pipeline::List
+        }
+        TargetTool::Git => {
+            let (cmd, sub) = git_positional_subcommands(args);
+            let has_patch = args.iter().any(|a| a == "-p" || a == "--patch");
+            match (cmd, sub) {
+                ("diff" | "show", _) => Pipeline::Diff,
+                ("stash", "show") if has_patch => Pipeline::Diff,
+                ("log", _) if has_patch => Pipeline::Diff,
+                ("status" | "log", _) => Pipeline::Git,
+                ("branch", _) | ("stash", "list" | "show") => Pipeline::List,
+                _ => Pipeline::Passthrough,
+            }
         }
         TargetTool::Curl | TargetTool::Wget => {
             let body = strip_http_headers_if_present(payload);

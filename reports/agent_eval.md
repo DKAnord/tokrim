@@ -4,13 +4,13 @@
 **Model:** `gemini:gemini-3.1-flash-lite-preview` (Google AI Studio Gemini API, `temperature=0.0`)  
 **Versions:** `tkr 0.7.2`, `rtk 1.3.0`  
 **Harness Simulation:** `HARNESS_SPILL_CHARS=24,000` (mirrors Claude Code / Antigravity `stdout` truncation + temp spill file in all 3 modes)  
-**Tasks Executed:** 5 (1 skipped)  
+**Tasks Executed:** 6 (1 skipped)  
 
 ### Executive Summary
 
-- **Overall API Tokens:** `tkr` used **75,060** tokens vs `raw` **92,467** (**18.8%** saved) and `rtk` **291,239** (**74.2%** fewer than `rtk`).
+- **Overall API Tokens:** `tkr` used **85,547** tokens vs `raw` **109,243** (**21.7%** saved) and `rtk` **305,825** (**72.0%** fewer than `rtk`).
 - **Reliability:** `tkr` had **0 failed** and **0 repeated** shell calls, compared to `rtk`'s **16 failed** and **14 repeated** calls.
-- **Accuracy:** Ground-truth fact checks passed — `raw` 11/13, `rtk` 8/13, `tkr` 11/13.
+- **Accuracy:** Ground-truth fact checks passed — `raw` 12/15, `rtk` 9/15, `tkr` 12/15.
 
 ---
 
@@ -18,16 +18,16 @@
 
 | Mode | Total API Tokens (vs `raw`) | Turns | Shell Calls | Repeated | Failed | Harness Spills | Grep / Read / Recall | Isolated `stdout` Cut | Accuracy |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `raw` | 92,467 (baseline) | 10 | 31 | 0 | 0 | 9 | 0 / 0 / 0 | 1,412,053 B (0.0%) | 11/13 |
-| `rtk` | 291,239 (**-215.0%**) | 34 | 46 | 14 | 16 | 8 | 0 / 0 / 0 | 1,378,728 B (2.4%) | 8/13 |
-| `tkr` | 75,060 (**18.8%**) | 10 | 31 | 0 | 0 | 0 | 0 / 0 / 0 | 181,468 B (87.1%) | 11/13 |
+| `raw` | 109,243 (baseline) | 12 | 36 | 0 | 0 | 11 | 0 / 0 / 0 | 1,645,772 B (0.0%) | 12/15 |
+| `rtk` | 305,825 (**-179.9%**) | 36 | 51 | 14 | 16 | 10 | 0 / 0 / 0 | 1,450,880 B (11.8%) | 9/15 |
+| `tkr` | 85,547 (**21.7%**) | 12 | 36 | 0 | 0 | 0 | 0 / 0 / 0 | 206,194 B (87.5%) | 12/15 |
 
 ---
 
 ## 2. Bottleneck & Behavior Diagnostics
 
-- **`raw`:** 9 outputs exceeded the 24,000-char harness cap and spilled to disk.
-- **`rtk`:** 16 failed CLI calls forced extra recovery turns; 8 outputs exceeded the 24,000-char harness cap and spilled to disk.
+- **`raw`:** 11 outputs exceeded the 24,000-char harness cap and spilled to disk.
+- **`rtk`:** 16 failed CLI calls forced extra recovery turns; 10 outputs exceeded the 24,000-char harness cap and spilled to disk.
 - **`tkr`:** clean execution with zero failures, spills, or recovery reads.
 
 ---
@@ -236,6 +236,42 @@
 - `docker network ls`: 205 B -> 205 B
 - `docker system df`: 276 B -> 276 B
 - Missing expected facts: Server
+
+</details>
+
+### Git History, Diff & Working Tree Inspection (5 commands) (`git_repo_ops`)
+
+| Mode | API Total Tokens | Turns | Shell (Rep / Fail) | Harness Spills | Grep / Read / Recall | Isolated `stdout` (Cut) | Accuracy |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `raw` | 16,776 (baseline) | 2 | 5 (0 / 0) | 2 | 0 / 0 / 0 | 233,719 B / 233,719 B (**0.0%**) | 1/2 |
+| `rtk` | 14,586 (13.1%) | 2 | 5 (0 / 0) | 2 | 0 / 0 / 0 | 72,152 B / 233,719 B (**69.1%**) | 1/2 |
+| `tkr` | 10,487 (37.5%) | 2 | 5 (0 / 0) | 0 | 0 / 0 / 0 | 24,726 B / 233,719 B (**89.4%**) | 1/2 |
+
+<details><summary>Command-by-command trace</summary>
+
+**`raw` shell calls:**
+- `git -C /home/dev/projects/dens status`: 798 B -> 798 B
+- `git -C /home/dev/projects/dens log -n 15`: 3,454 B -> 3,454 B
+- `git -C /home/dev/projects/dens show 1ecda9e`: 94,130 B -> 94,130 B
+- `git -C /home/dev/projects/dens diff HEAD~3..HEAD`: 134,968 B -> 134,968 B
+- `git -C /home/dev/projects/dens branch -a`: 369 B -> 369 B
+- Missing expected facts: tokrim
+
+**`rtk` shell calls:**
+- `git -C /home/dev/projects/dens status`: 798 B -> 350 B
+- `git -C /home/dev/projects/dens log -n 15`: 3,454 B -> 1,524 B
+- `git -C /home/dev/projects/dens show 1ecda9e`: 94,130 B -> 31,212 B
+- `git -C /home/dev/projects/dens diff HEAD~3..HEAD`: 134,968 B -> 38,864 B
+- `git -C /home/dev/projects/dens branch -a`: 369 B -> 202 B
+- Missing expected facts: tokrim
+
+**`tkr` shell calls:**
+- `git -C /home/dev/projects/dens status`: 798 B -> 533 B
+- `git -C /home/dev/projects/dens log -n 15`: 3,454 B -> 1,585 B
+- `git -C /home/dev/projects/dens show 1ecda9e`: 94,130 B -> 11,119 B
+- `git -C /home/dev/projects/dens diff HEAD~3..HEAD`: 134,968 B -> 11,120 B
+- `git -C /home/dev/projects/dens branch -a`: 369 B -> 369 B
+- Missing expected facts: tokrim
 
 </details>
 
