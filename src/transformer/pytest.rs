@@ -1,0 +1,281 @@
+//! Compacts `pytest` output while keeping 100% of failures, errors, assertion diffs,
+//! captured stdout/stderr for failing tests, and the final summary line.
+//!
+//! Strips ANSI escapes, session banners, verbose `PASSED`/`SKIPPED`/`XFAIL` lines,
+//! progress-dot rows, `-- Docs:` footers, and collapses duplicate warnings into `(xN)`.
+
+use crate::transformer::logs::strip_ansi;
+use crate::transformer::{TransformContext, TransformResult, Transformer, collapse_blank_lines};
+
+/// Compacts `pytest` test runner output without dropping any failure or error detail.
+pub struct PytestTransformer;
+
+impl Transformer for PytestTransformer {
+    fn transform(&self, input: &[u8], _ctx: &TransformContext<'_>) -> TransformResult {
+        let Ok(raw_text) = std::str::from_utf8(input) else {
+            return TransformResult {
+                output: input.to_vec(),
+                compacted: false,
+            };
+        };
+
+        let text = strip_ansi(raw_text);
+        let cleaned = compact_pytest(&text);
+        let out = cleaned.into_bytes();
+        let compacted = out.len() != input.len() || out.as_slice() != input;
+        TransformResult {
+            output: out,
+            compacted,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Header,
+    Errors,
+    Failures,
+    Warnings,
+    SummaryInfo,
+    Done,
+}
+
+fn compact_pytest(input: &str) -> String {
+    if !looks_like_pytest(input) {
+        return input.to_string();
+    }
+
+    let mut section = Section::Header;
+    let mut out = String::with_capacity(input.len() / 2);
+    let mut summary_line = String::new();
+    let mut warnings: Vec<(String, usize)> = Vec::new();
+    let mut has_failures_or_errors = false;
+
+    for raw_line in input.lines() {
+        // Handle carriage-return progress overwrites (`collecting ... \rcollected 37 items`).
+        let line = raw_line
+            .trim_end_matches('\r')
+            .rsplit('\r')
+            .next()
+            .unwrap_or("")
+            .trim_end();
+        let trimmed = line.trim();
+
+        if let Some(title) = parse_section_banner(trimmed, '=') {
+            let lower = title.to_ascii_lowercase();
+            if lower == "test session starts" {
+                section = Section::Header;
+                continue;
+            }
+            if lower == "errors" {
+                section = Section::Errors;
+                has_failures_or_errors = true;
+                out.push_str("=== ERRORS ===\n");
+                continue;
+            }
+            if lower == "failures" {
+                section = Section::Failures;
+                has_failures_or_errors = true;
+                out.push_str("=== FAILURES ===\n");
+                continue;
+            }
+            if lower == "warnings summary" {
+                section = Section::Warnings;
+                continue;
+            }
+            if lower == "short test summary info" {
+                section = Section::SummaryInfo;
+                out.push_str("=== summary ===\n");
+                continue;
+            }
+            if is_final_summary_title(&lower) {
+                summary_line = title.to_string();
+                section = Section::Done;
+                continue;
+            }
+            // Unknown banner: preserve compactly.
+            out.push_str(&format!("=== {} ===\n", title));
+            continue;
+        }
+
+        match section {
+            Section::Header => {
+                // Skip session metadata, collecting progress, verbose pass/skip/xfail lines, and dot rows.
+                if trimmed.is_empty()
+                    || is_header_noise(trimmed)
+                    || is_progress_dot_line(trimmed)
+                    || is_verbose_outcome_line(trimmed)
+                {
+                    continue;
+                }
+                // Keep unexpected non-noise lines (e.g., plugin warnings or fatal import messages).
+                out.push_str(line);
+                out.push('\n');
+            }
+            Section::Errors | Section::Failures => {
+                // Shorten 80-char `____ test_name ____` and `---- Captured stdout ----` dividers.
+                if let Some(title) = parse_section_banner(trimmed, '_') {
+                    out.push_str(&format!("--- {} ---\n", title));
+                } else if let Some(title) = parse_section_banner(trimmed, '-') {
+                    out.push_str(&format!("-- {} --\n", title));
+                } else {
+                    out.push_str(line);
+                    out.push('\n');
+                }
+            }
+            Section::Warnings => {
+                if trimmed.is_empty() || trimmed.starts_with("-- Docs: https://docs.pytest.org") {
+                    continue;
+                }
+                // Keep warning message lines folded with `(xN)` and skip verbose traceback/source-hint lines.
+                if let Some(last) = warnings.last_mut()
+                    && last.0 == trimmed
+                {
+                    last.1 += 1;
+                } else {
+                    // Only keep the first line per warning or dedupe identical lines.
+                    if let Some(existing) = warnings.iter_mut().find(|(w, _)| w == trimmed) {
+                        existing.1 += 1;
+                    } else {
+                        warnings.push((trimmed.to_string(), 1));
+                    }
+                }
+            }
+            Section::SummaryInfo => {
+                // On failing runs, keep FAILED/ERROR lines only; skip verbose XFAIL/SKIPPED noise unless no summary line.
+                if trimmed.starts_with("FAILED ")
+                    || trimmed.starts_with("ERROR ")
+                    || (has_failures_or_errors && trimmed.starts_with("WARNING "))
+                {
+                    out.push_str(trimmed);
+                    out.push('\n');
+                }
+            }
+            Section::Done => {
+                if !trimmed.is_empty() {
+                    out.push_str(line);
+                    out.push('\n');
+                }
+            }
+        }
+    }
+
+    if !warnings.is_empty() {
+        // Keep warning summary ultra-compact when tests pass; emit folded unique warning lines on failure.
+        if has_failures_or_errors {
+            out.push_str("=== warnings ===\n");
+            for (msg, count) in &warnings {
+                if *count > 1 {
+                    out.push_str(&format!("{} (x{})\n", msg, count));
+                } else {
+                    out.push_str(msg);
+                    out.push('\n');
+                }
+            }
+        } else {
+            let unique = warnings.len();
+            let total: usize = warnings.iter().map(|(_, c)| *c).sum();
+            if total > 0 && !summary_line.contains("warning") {
+                out.push_str(&format!("warnings: {} ({} unique)\n", total, unique));
+            }
+        }
+    }
+
+    if !summary_line.is_empty() {
+        out.push_str(&summary_line);
+        out.push('\n');
+    }
+
+    let collapsed = collapse_blank_lines(&out);
+    if collapsed.trim().is_empty() {
+        input.to_string()
+    } else {
+        collapsed
+    }
+}
+
+fn looks_like_pytest(input: &str) -> bool {
+    input.contains("test session starts")
+        || input.contains("short test summary info")
+        || input.contains("pytest-")
+        || input.lines().any(|l| {
+            parse_section_banner(l.trim(), '=')
+                .is_some_and(|t| is_final_summary_title(&t.to_ascii_lowercase()))
+        })
+}
+
+/// Parses a banner line like `==== FAILURES ====` or `____ test_foo ____` into `"FAILURES"` / `"test_foo"`.
+fn parse_section_banner(trimmed: &str, ch: char) -> Option<&str> {
+    if trimmed.len() < 8 {
+        return None;
+    }
+    let left_count = trimmed.chars().take_while(|&c| c == ch).count();
+    let right_count = trimmed.chars().rev().take_while(|&c| c == ch).count();
+    if left_count < 3 || right_count < 3 {
+        return None;
+    }
+    let inner = trimmed.trim_matches(ch).trim();
+    if inner.is_empty() {
+        return None;
+    }
+    Some(inner)
+}
+
+fn is_final_summary_title(lower: &str) -> bool {
+    lower.contains(" in ")
+        && (lower.contains("passed")
+            || lower.contains("failed")
+            || lower.contains("error")
+            || lower.contains("skipped")
+            || lower.contains("xfailed")
+            || lower.contains("xpassed")
+            || lower.contains("no tests ran")
+            || lower.contains("deselected"))
+}
+
+fn is_header_noise(trimmed: &str) -> bool {
+    trimmed.starts_with("platform ")
+        || trimmed.starts_with("cachedir:")
+        || trimmed.starts_with("rootdir:")
+        || trimmed.starts_with("configfile:")
+        || trimmed.starts_with("testpaths:")
+        || trimmed.starts_with("plugins:")
+        || trimmed.starts_with("collecting ")
+        || trimmed.starts_with("collected ")
+        || trimmed.starts_with("asyncio:")
+}
+
+/// Matches pytest progress-dot rows like `tests/test_a.py ...s..x   [ 45%]`.
+fn is_progress_dot_line(trimmed: &str) -> bool {
+    let Some(bracket_idx) = trimmed.rfind('[') else {
+        return false;
+    };
+    let tail = trimmed[bracket_idx..].trim();
+    if !tail.ends_with("%]") {
+        return false;
+    }
+    let before = trimmed[..bracket_idx].trim();
+    if before.is_empty() {
+        return false;
+    }
+    // Either pure dot/status tokens (`....`) or `<path> <dots>`.
+    let dots = before.split_whitespace().last().unwrap_or("");
+    !dots.is_empty()
+        && dots
+            .chars()
+            .all(|c| matches!(c, '.' | 'F' | 'E' | 's' | 'x' | 'X' | 'w'))
+}
+
+/// Matches verbose outcome rows like `tests/test_a.py::test_ok PASSED   [ 10%]`.
+fn is_verbose_outcome_line(trimmed: &str) -> bool {
+    if !trimmed.contains("::") {
+        return false;
+    }
+    // Keep FAILED / ERROR lines if they occur outside FAILURES? No, they reappear cleanly in FAILURES + summary info.
+    trimmed.contains(" PASSED")
+        || trimmed.contains(" SKIPPED")
+        || trimmed.contains(" XFAIL")
+        || trimmed.contains(" XPASS")
+        || trimmed.contains(" FAILED")
+        || trimmed.contains(" ERROR")
+}

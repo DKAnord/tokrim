@@ -1,16 +1,16 @@
 # End-to-End Agentic Integration Benchmark (`raw` vs `rtk` vs `tkr`)
 
-**Generated:** 2026-12-18  
+**Generated:** 2026-12-19  
 **Model:** `gemini:gemini-3.1-flash-lite-preview` (Google AI Studio Gemini API, `temperature=0.0`)  
-**Versions:** `tkr 0.7.2`, `rtk 1.3.0`  
+**Versions:** `tkr 0.9.1`, `rtk 1.3.0`  
 **Harness Simulation:** `HARNESS_SPILL_CHARS=24,000` (mirrors Claude Code / Antigravity `stdout` truncation + temp spill file in all 3 modes)  
-**Tasks Executed:** 6 (1 skipped)  
+**Tasks Executed:** 7 (1 skipped)  
 
 ### Executive Summary
 
-- **Overall API Tokens:** `tkr` used **85,547** tokens vs `raw` **109,243** (**21.7%** saved) and `rtk` **305,825** (**72.0%** fewer than `rtk`).
-- **Reliability:** `tkr` had **0 failed** and **0 repeated** shell calls, compared to `rtk`'s **16 failed** and **14 repeated** calls.
-- **Accuracy:** Ground-truth fact checks passed — `raw` 12/15, `rtk` 9/15, `tkr` 12/15.
+- **Overall API Tokens:** `tkr` used **87,672** tokens vs `raw` **112,645** (**22.2%** saved) and `rtk` **307,696** (**71.5%** fewer than `rtk`).
+- **Reliability:** `tkr` had **1 failed** and **0 repeated** shell calls, compared to `rtk`'s **17 failed** and **14 repeated** calls.
+- **Accuracy:** Ground-truth fact checks passed — `raw` 14/18, `rtk` 10/18, `tkr` 14/18.
 
 ---
 
@@ -18,17 +18,17 @@
 
 | Mode | Total API Tokens (vs `raw`) | Turns | Shell Calls | Repeated | Failed | Harness Spills | Grep / Read / Recall | Isolated `stdout` Cut | Accuracy |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `raw` | 109,243 (baseline) | 12 | 36 | 0 | 0 | 11 | 0 / 0 / 0 | 1,645,772 B (0.0%) | 12/15 |
-| `rtk` | 305,825 (**-179.9%**) | 36 | 51 | 14 | 16 | 10 | 0 / 0 / 0 | 1,450,880 B (11.8%) | 9/15 |
-| `tkr` | 85,547 (**21.7%**) | 12 | 36 | 0 | 0 | 0 | 0 / 0 / 0 | 206,194 B (87.5%) | 12/15 |
+| `raw` | 112,645 (baseline) | 14 | 38 | 0 | 1 | 11 | 0 / 0 / 0 | 1,651,911 B (0.0%) | 14/18 |
+| `rtk` | 307,696 (**-173.2%**) | 38 | 53 | 14 | 17 | 10 | 0 / 0 / 0 | 1,451,782 B (12.1%) | 10/18 |
+| `tkr` | 87,672 (**22.2%**) | 14 | 38 | 0 | 1 | 0 | 0 / 0 / 0 | 207,621 B (87.4%) | 14/18 |
 
 ---
 
 ## 2. Bottleneck & Behavior Diagnostics
 
-- **`raw`:** 11 outputs exceeded the 24,000-char harness cap and spilled to disk.
-- **`rtk`:** 16 failed CLI calls forced extra recovery turns; 10 outputs exceeded the 24,000-char harness cap and spilled to disk.
-- **`tkr`:** clean execution with zero failures, spills, or recovery reads.
+- **`raw`:** 1 failed CLI calls forced extra recovery turns; 11 outputs exceeded the 24,000-char harness cap and spilled to disk.
+- **`rtk`:** 17 failed CLI calls forced extra recovery turns; 10 outputs exceeded the 24,000-char harness cap and spilled to disk.
+- **`tkr`:** 1 failed CLI calls forced extra recovery turns.
 
 ---
 
@@ -272,6 +272,33 @@
 - `git -C /home/dev/projects/dens diff HEAD~3..HEAD`: 134,968 B -> 11,120 B
 - `git -C /home/dev/projects/dens branch -a`: 369 B -> 369 B
 - Missing expected facts: tokrim
+
+</details>
+
+### Pytest Pass & Failure Debugging (2 commands) (`pytest_suite_ops`)
+
+| Mode | API Total Tokens | Turns | Shell (Rep / Fail) | Harness Spills | Grep / Read / Recall | Isolated `stdout` (Cut) | Accuracy |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `raw` | 3,402 (baseline) | 2 | 2 (0 / 1) | 0 | 0 / 0 / 0 | 6,139 B / 6,139 B (**0.0%**) | 2/3 |
+| `rtk` | 1,871 (45.0%) | 2 | 2 (0 / 1) | 0 | 0 / 0 / 0 | 902 B / 6,139 B (**85.3%**) | 1/3 |
+| `tkr` | 2,125 (37.5%) | 2 | 2 (0 / 1) | 0 | 0 / 0 / 0 | 1,427 B / 6,139 B (**76.8%**) | 2/3 |
+
+<details><summary>Command-by-command trace</summary>
+
+**`raw` shell calls:**
+- `pytest -v /tmp/pytest-sample/test_pass.py`: 3,792 B -> 3,792 B
+- `pytest -v /tmp/pytest-sample/test_fail.py`: 2,347 B -> 2,347 B _(exit 1)_
+- Missing expected facts: 35 passed
+
+**`rtk` shell calls:**
+- `pytest -v /tmp/pytest-sample/test_pass.py`: 3,792 B -> 151 B
+- `pytest -v /tmp/pytest-sample/test_fail.py`: 2,347 B -> 751 B _(exit 1)_
+- Missing expected facts: 35 passed, debug before assert
+
+**`tkr` shell calls:**
+- `pytest -v /tmp/pytest-sample/test_pass.py`: 3,792 B -> 53 B
+- `pytest -v /tmp/pytest-sample/test_fail.py`: 2,347 B -> 1,374 B _(exit 1)_
+- Missing expected facts: 35 passed
 
 </details>
 

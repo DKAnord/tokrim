@@ -26,6 +26,7 @@ use tokrim::transformer::json::JsonTransformer;
 use tokrim::transformer::list::ListTransformer;
 use tokrim::transformer::logs::LogsTransformer;
 use tokrim::transformer::markdown::MarkdownTransformer;
+use tokrim::transformer::pytest::PytestTransformer;
 use tokrim::transformer::{TransformContext, Transformer};
 
 fn main() {
@@ -54,7 +55,7 @@ fn main() {
 
     let Some((tool, args)) = router::parse_invocation(&argv) else {
         eprintln!(
-            "Usage: tkr <gh|glab|kubectl|docker|git|curl|wget|pipe|init|doctor|stats|update|completions> [args...]"
+            "Usage: tkr <gh|glab|kubectl|docker|git|pytest|curl|wget|pipe|init|doctor|stats|update|completions> [args...]"
         );
         exit(2);
     };
@@ -185,6 +186,7 @@ fn apply_pipeline(pipeline: Pipeline, tool: &str, args: &[String], raw: Vec<u8>)
         Pipeline::Describe => DescribeTransformer.transform(&raw, &ctx),
         Pipeline::Diff => DiffTransformer.transform(&raw, &ctx),
         Pipeline::Git => GitTransformer.transform(&raw, &ctx),
+        Pipeline::Pytest => PytestTransformer.transform(&raw, &ctx),
         Pipeline::List => ListTransformer.transform(&raw, &ctx),
         Pipeline::Json(profile) => JsonTransformer { profile }.transform(&raw, &ctx),
         Pipeline::Html => HtmlTransformer.transform(&raw, &ctx),
@@ -318,9 +320,9 @@ fn run_update(args: &[String]) -> i32 {
 /// Prints top-level `tkr --help` usage text.
 fn print_help() {
     println!(
-        "tkr {} — trim noisy gh, glab, kubectl, docker, git, curl, and wget output for AI coding agents\n\n\
+        "tkr {} — trim noisy gh, glab, kubectl, docker, git, pytest, curl, and wget output for AI coding agents\n\n\
          Usage:\n  \
-           tkr <gh|glab|kubectl|docker|git|curl|wget> [args...]\n  \
+           tkr <gh|glab|kubectl|docker|git|pytest|curl|wget> [args...]\n  \
            tkr <COMMAND>\n\n\
          Commands:\n  \
            gh           Wrap GitHub CLI (pr/issue/run/workflow/api/diff/list/checks)\n  \
@@ -328,6 +330,7 @@ fn print_help() {
            kubectl      Wrap Kubernetes CLI (get/describe/logs/events/top/explain/rollout)\n  \
            docker       Wrap Docker CLI (ps/images/logs/inspect/compose/info/stats)\n  \
            git          Wrap Git CLI (diff/show/log/status/branch/stash)\n  \
+           pytest       Wrap pytest (collapse passes/warnings, keep all failures/errors)\n  \
            curl         Wrap curl HTTP requests (HTML/JSON)\n  \
            wget         Wrap wget stdout requests (-O- / -qO-)\n  \
            pipe         Auto-compact stdin from scripts (JSON/HTML/Diff/Logs/MD)\n  \
