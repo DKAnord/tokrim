@@ -128,6 +128,7 @@ pub fn rewrite_command(cmd: &str) -> Option<String> {
         "kubectl" => TargetTool::Kubectl,
         "docker" => TargetTool::Docker,
         "git" => TargetTool::Git,
+        "pytest" => TargetTool::Pytest,
         "curl" => TargetTool::Curl,
         "wget" => TargetTool::Wget,
         _ => return None,

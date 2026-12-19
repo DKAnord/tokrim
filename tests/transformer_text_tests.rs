@@ -448,3 +448,84 @@ Date:   Fri Dec 18 19:38:00 2026 +0530\n\
         "1ecda9e123 | 2026-12-18 | Dev Dhanadiya | feat: expand read-only subcommands"
     );
 }
+
+#[test]
+fn pytest_passing_run_collapses_to_summary_line() {
+    use tokrim::transformer::pytest::PytestTransformer;
+
+    let raw = "\
+============================= test session starts ==============================\n\
+platform linux -- Python 3.15.2, pytest-9.2.0, pluggy-1.7.0\n\
+cachedir: .pytest_cache\n\
+rootdir: /tmp/app\n\
+collecting ... \rcollected 3 items\n\
+\n\
+tests/test_a.py::test_one PASSED                                         [ 33%]\n\
+tests/test_a.py::test_two PASSED                                         [ 66%]\n\
+tests/test_a.py::test_skip SKIPPED (win only)                            [100%]\n\
+\n\
+=============================== warnings summary ===============================\n\
+tests/test_a.py::test_one\n\
+  /tmp/app/tests/test_a.py:4: DeprecationWarning: old api\n\
+    warnings.warn('old api')\n\
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n\
+=================== 2 passed, 1 skipped, 1 warning in 0.08s ====================\n";
+    let ctx = TransformContext {
+        tool: "pytest",
+        args: &s(&["-v"]),
+    };
+    let res = PytestTransformer.transform(raw.as_bytes(), &ctx);
+    let out = String::from_utf8(res.output).unwrap();
+    assert!(res.compacted);
+    assert!(!out.contains("platform linux"));
+    assert!(!out.contains("test_one PASSED"));
+    assert!(!out.contains("docs.pytest.org"));
+    assert_eq!(out.trim(), "2 passed, 1 skipped, 1 warning in 0.08s");
+}
+
+#[test]
+fn pytest_failing_run_keeps_all_errors_diffs_and_captured_stdout() {
+    use tokrim::transformer::pytest::PytestTransformer;
+
+    let raw = "\
+============================= test session starts ==============================\n\
+platform linux -- Python 3.15.2, pytest-9.2.0, pluggy-1.7.0\n\
+rootdir: /tmp/app\n\
+collected 3 items\n\
+\n\
+tests/test_fail.py::test_ok PASSED                                       [ 33%]\n\
+tests/test_fail.py::test_add FAILED                                      [ 66%]\n\
+tests/test_fail.py::test_err ERROR                                       [100%]\n\
+\n\
+==================================== ERRORS ====================================\n\
+______________________ ERROR at setup of test_err ______________________________\n\
+    raise RuntimeError(\"db connection refused\")\n\
+E   RuntimeError: db connection refused\n\
+=================================== FAILURES ===================================\n\
+___________________________________ test_add ___________________________________\n\
+    print(\"debug before assert\")\n\
+>   assert 2 + 2 == 5\n\
+E   AssertionError: assert 4 == 5\n\
+----------------------------- Captured stdout call -----------------------------\n\
+debug before assert\n\
+=========================== short test summary info ============================\n\
+FAILED tests/test_fail.py::test_add - AssertionError: assert 4 == 5\n\
+ERROR tests/test_fail.py::test_err - RuntimeError: db connection refused\n\
+==================== 1 failed, 1 passed, 1 error in 0.07s ======================\n";
+    let ctx = TransformContext {
+        tool: "pytest",
+        args: &s(&["-v"]),
+    };
+    let res = PytestTransformer.transform(raw.as_bytes(), &ctx);
+    let out = String::from_utf8(res.output).unwrap();
+    assert!(res.compacted);
+    assert!(!out.contains("platform linux"));
+    assert!(!out.contains("test_ok PASSED"));
+    assert!(out.contains("=== ERRORS ==="));
+    assert!(out.contains("db connection refused"));
+    assert!(out.contains("=== FAILURES ==="));
+    assert!(out.contains("debug before assert"));
+    assert!(out.contains("AssertionError: assert 4 == 5"));
+    assert!(out.contains("FAILED tests/test_fail.py::test_add"));
+    assert!(out.contains("1 failed, 1 passed, 1 error in 0.07s"));
+}

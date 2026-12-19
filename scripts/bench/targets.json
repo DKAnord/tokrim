@@ -306,6 +306,39 @@
           "cmd": ["git", "branch", "-a"]
         }
       ]
+    },
+    {
+      "id": "pytest",
+      "title": "Pytest (`pytest`) Benchmark Report",
+      "report_path": "reports/pytest.md",
+      "requires_bin": "pytest",
+      "notes": [
+        "Runs against `/tmp/pytest-sample` when present (or any `pytest` suite on `PATH`).",
+        "Passing runs collapse session banners, progress dots, verbose `PASSED`/`SKIPPED`/`XFAIL` lines, and warning spam into a single summary line.",
+        "Failing runs preserve 100% of `ERRORS`, `FAILURES`, source context, `E` assertion diffs, and `Captured stdout/stderr call` so agents never need to re-run `pytest`."
+      ],
+      "targets": [
+        {
+          "category": "pytest-pass",
+          "name": "pytest_pass_verbose",
+          "cmd": ["pytest", "-v", "/tmp/pytest-sample/test_pass.py"]
+        },
+        {
+          "category": "pytest-pass",
+          "name": "pytest_pass_default",
+          "cmd": ["pytest", "/tmp/pytest-sample/test_pass.py"]
+        },
+        {
+          "category": "pytest-fail",
+          "name": "pytest_fail_verbose",
+          "cmd": ["pytest", "-v", "/tmp/pytest-sample/test_fail.py"]
+        },
+        {
+          "category": "pytest-fail",
+          "name": "pytest_fail_short_tb",
+          "cmd": ["pytest", "--tb=short", "/tmp/pytest-sample/test_fail.py"]
+        }
+      ]
     }
   ]
 }

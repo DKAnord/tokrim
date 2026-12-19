@@ -38,7 +38,7 @@ DEFAULT_TKR_BIN = ROOT / "target" / "release" / "tkr"
 DEFAULT_REPORT = ROOT / "reports" / "agent_eval.md"
 DEFAULT_JSON_OUT = ROOT / "target" / "agent_eval_results.json"
 
-SUPPORTED_TOOLS = ("gh", "glab", "kubectl", "docker", "git", "curl", "wget")
+SUPPORTED_TOOLS = ("gh", "glab", "kubectl", "docker", "git", "pytest", "curl", "wget")
 # Realistic agent harness stdout cap (similar to Claude Code / Antigravity):
 # when stdout exceeds this, the harness spills it to a temp file and returns head+tail.
 HARNESS_SPILL_CHARS = 24_000
@@ -187,6 +187,20 @@ TASKS: list[dict[str, Any]] = [
             f"4. `git -C {ROOT} diff HEAD~3..HEAD`\n"
             f"5. `git -C {ROOT} branch -a`\n"
             "Return a concise structured summary (current branch, latest commit SHA/subject, what commit `1ecda9e` changed, and branches)."
+        ),
+    },
+    {
+        "id": "pytest_suite_ops",
+        "tool_group": "pytest",
+        "title": "Pytest Pass & Failure Debugging (2 commands)",
+        "requires": ["pytest"],
+        "preflight": ["test", "-d", "/tmp/pytest-sample"],
+        "expected_facts": ["35 passed", "db connection refused", "debug before assert"],
+        "prompt": (
+            "Run these 2 `pytest` commands directly (one command per `run_shell` call, no pipes or redirects):\n"
+            "1. `pytest -v /tmp/pytest-sample/test_pass.py`\n"
+            "2. `pytest -v /tmp/pytest-sample/test_fail.py`\n"
+            "Return a concise structured summary: pass/skip/xfail/warning counts for `test_pass.py`, and for `test_fail.py` list each failing/errored test, its exception message, and any captured stdout line."
         ),
     },
 ]

@@ -178,7 +178,7 @@ fn cli_supports_version_help_and_completions() {
     let help_out = String::from_utf8_lossy(&help.stdout);
     assert!(
         help_out.contains("Usage:")
-            && help_out.contains("tkr <gh|glab|kubectl|docker|git|curl|wget>")
+            && help_out.contains("tkr <gh|glab|kubectl|docker|git|pytest|curl|wget>")
     );
 
     let comp = Command::new(tkr_bin)
@@ -834,4 +834,31 @@ fn cli_update_dry_run_detects_installer_cleanly() {
     assert!(out.status.success());
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(stdout.contains("[dry-run] detected "));
+}
+
+#[test]
+fn pytest_allowlist_and_bypass_flags() {
+    use tokrim::hook::rewrite_command;
+
+    assert!(!should_bypass(TargetTool::Pytest, &s(&["-v"])));
+    assert!(!should_bypass(
+        TargetTool::Pytest,
+        &s(&["tests/", "-k", "auth", "--tb=short"])
+    ));
+    assert!(should_bypass(TargetTool::Pytest, &s(&["--collect-only"])));
+    assert!(should_bypass(TargetTool::Pytest, &s(&["--pdb"])));
+    assert!(should_bypass(TargetTool::Pytest, &s(&["-s"])));
+    assert!(should_bypass(TargetTool::Pytest, &s(&["--capture=no"])));
+    assert!(should_bypass(TargetTool::Pytest, &s(&["--version"])));
+
+    assert_eq!(
+        select_pipeline(TargetTool::Pytest, &s(&["-v"]), b"test session starts"),
+        Pipeline::Pytest
+    );
+    assert_eq!(
+        rewrite_command("pytest -v tests/").as_deref(),
+        Some("tkr pytest -v tests/")
+    );
+    assert_eq!(rewrite_command("pytest -s tests/"), None);
+    assert_eq!(rewrite_command("pytest --collect-only"), None);
 }

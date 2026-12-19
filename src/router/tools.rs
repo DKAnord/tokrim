@@ -296,6 +296,30 @@ pub(super) fn is_git_allowlisted(args: &[String]) -> bool {
     )
 }
 
+/// Returns true when `pytest` should bypass compaction (help, version, interactive debugging,
+/// `--collect-only`, fixture/marker dumps, or `-s`/`--capture=no`).
+pub(super) fn pytest_should_bypass(args: &[String]) -> bool {
+    args.iter().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "--help"
+                | "-h"
+                | "--version"
+                | "-V"
+                | "--collect-only"
+                | "--co"
+                | "--fixtures"
+                | "--markers"
+                | "--setup-show"
+                | "--setup-plan"
+                | "--pdb"
+                | "--trace"
+                | "-s"
+                | "--capture=no"
+        )
+    })
+}
+
 /// Returns true when `curl` flags write to a file, upload, inspect headers, or print metadata.
 pub(super) fn curl_has_bypass_flag(args: &[String]) -> bool {
     args.iter().any(|arg| {
