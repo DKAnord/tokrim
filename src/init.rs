@@ -90,11 +90,22 @@ impl AgentTarget {
     }
 }
 
+/// HTML comment tag wrapping `tkr` rules for safe in-place updates and removal.
+pub const TOKRIM_TAG: &str = "tokrim";
+
+/// HTML comment tag wrapping optional `Code Mode` rules for safe in-place updates and removal.
+pub const CODEMODE_TAG: &str = "tokrim-codemode";
+
+/// Legacy Antigravity nested `GEMINI.md` path (updated only if it already exists on disk).
+const AGY_LEGACY_REL_PATH: &str = ".gemini/antigravity/GEMINI.md";
+
 /// Result of applying `tkr` rules or hooks to a config file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InitOutcome {
     Created(PathBuf),
     Appended(PathBuf),
+    Updated(PathBuf),
+    Removed(PathBuf),
     AlreadyPresent(PathBuf),
     WouldModify(PathBuf),
 }
@@ -105,6 +116,7 @@ pub fn run_init(args: &[String]) -> i32 {
     let mut auto_yes = false;
     let mut install_hook = false;
     let mut exclude_rtk = false;
+    let mut remove_rules = false;
     let mut include_code_mode = false;
     let mut project_only = false;
     let mut explicit: Vec<AgentTarget> = Vec::new();
@@ -116,6 +128,7 @@ pub fn run_init(args: &[String]) -> i32 {
             "--yes" | "-y" => auto_yes = true,
             "--hook" => install_hook = true,
             "--exclude-rtk" => exclude_rtk = true,
+            "--remove" => remove_rules = true,
             "--code-mode" => include_code_mode = true,
             "--project" | "--local" => project_only = true,
             "--all" => select_all = true,
@@ -171,6 +184,40 @@ pub fn run_init(args: &[String]) -> i32 {
         return 0;
     }
 
+    if remove_rules {
+        for &target in &targets {
+            let mut paths = vec![home.join(target.rel_path())];
+            if target == AgentTarget::Agy {
+                let legacy = home.join(AGY_LEGACY_REL_PATH);
+                if legacy.exists() {
+                    paths.push(legacy);
+                }
+            }
+            for p in paths {
+                match remove_tagged_rules_from_file(&p, dry_run) {
+                    Ok(InitOutcome::Removed(path)) => {
+                        println!("[removed] {} ({})", target.name(), path.display())
+                    }
+                    Ok(InitOutcome::WouldModify(path)) => {
+                        println!("[dry-run] would remove tkr tags from {}", path.display())
+                    }
+                    Ok(_) => {
+                        println!(
+                            "[ok]      no tagged tkr rules in {} ({})",
+                            target.name(),
+                            p.display()
+                        )
+                    }
+                    Err(e) => {
+                        eprintln!("tkr init: failed to remove from {}: {}", p.display(), e);
+                        return 1;
+                    }
+                }
+            }
+        }
+        return 0;
+    }
+
     // Preview which targets actually need changes before asking for confirmation.
     let mut pending: Vec<(AgentTarget, PathBuf)> = Vec::new();
     for &target in &targets {
@@ -221,6 +268,17 @@ pub fn run_init(args: &[String]) -> i32 {
                         Ok(InitOutcome::Appended(p)) => {
                             println!("[updated] {} ({})", target.name(), p.display())
                         }
+                        Ok(InitOutcome::Updated(p)) => {
+                            println!(
+                                "[upgraded] {} to v{} ({})",
+                                target.name(),
+                                env!("CARGO_PKG_VERSION"),
+                                p.display()
+                            )
+                        }
+                        Ok(InitOutcome::Removed(p)) => {
+                            println!("[removed] {} ({})", target.name(), p.display())
+                        }
                         Ok(InitOutcome::AlreadyPresent(p)) => {
                             println!(
                                 "[ok]      {} already configured ({})",
@@ -242,7 +300,9 @@ pub fn run_init(args: &[String]) -> i32 {
     if include_code_mode {
         for &target in &targets {
             match apply_code_mode_to_target(&home, target, dry_run) {
-                Ok(InitOutcome::Created(p)) | Ok(InitOutcome::Appended(p)) => {
+                Ok(InitOutcome::Created(p))
+                | Ok(InitOutcome::Appended(p))
+                | Ok(InitOutcome::Updated(p)) => {
                     println!("[codemode] configured {} ({})", target.name(), p.display())
                 }
                 Ok(InitOutcome::AlreadyPresent(p)) => {
@@ -259,6 +319,7 @@ pub fn run_init(args: &[String]) -> i32 {
                         p.display()
                     )
                 }
+                Ok(InitOutcome::Removed(_)) => {}
                 Err(e) => {
                     eprintln!("tkr init: failed Code Mode for {}: {}", target.name(), e);
                     return 1;
@@ -298,7 +359,9 @@ pub fn run_init(args: &[String]) -> i32 {
     if want_hook {
         for target in hook_targets {
             match apply_hook(&home, target, dry_run) {
-                Ok(InitOutcome::Created(p)) | Ok(InitOutcome::Appended(p)) => {
+                Ok(InitOutcome::Created(p))
+                | Ok(InitOutcome::Appended(p))
+                | Ok(InitOutcome::Updated(p)) => {
                     println!("[hook]    configured {} ({})", target.name(), p.display())
                 }
                 Ok(InitOutcome::AlreadyPresent(p)) => {
@@ -315,6 +378,7 @@ pub fn run_init(args: &[String]) -> i32 {
                         p.display()
                     )
                 }
+                Ok(InitOutcome::Removed(_)) => {}
                 Err(e) => {
                     eprintln!("tkr init: failed to install {} hook: {}", target.name(), e);
                     return 1;
@@ -326,7 +390,9 @@ pub fn run_init(args: &[String]) -> i32 {
     if exclude_rtk {
         let rtk_cfg = rtk::resolve_rtk_config_path(&home);
         match rtk::apply_rtk_exclusions_to_path(&rtk_cfg, dry_run) {
-            Ok(InitOutcome::Created(p)) | Ok(InitOutcome::Appended(p)) => {
+            Ok(InitOutcome::Created(p))
+            | Ok(InitOutcome::Appended(p))
+            | Ok(InitOutcome::Updated(p)) => {
                 println!("[rtk]     excluded tkr-owned tools in {}", p.display());
             }
             Ok(InitOutcome::AlreadyPresent(p)) => {
@@ -341,6 +407,7 @@ pub fn run_init(args: &[String]) -> i32 {
                     p.display()
                 );
             }
+            Ok(InitOutcome::Removed(_)) => {}
             Err(e) => {
                 eprintln!("tkr init: failed to update rtk config: {}", e);
                 return 1;
@@ -366,47 +433,174 @@ fn confirm(prompt: &str, default_yes: bool) -> bool {
     }
 }
 
-/// Idempotently creates or appends `tkr` rules for `target` under `home`.
+/// Idempotently creates, appends, or upgrades tagged `tkr` rules for `target` under `home`.
+/// For Antigravity (`AgentTarget::Agy`), also syncs `.gemini/antigravity/GEMINI.md` if it already exists.
 pub fn apply_to_target(home: &Path, target: AgentTarget, dry_run: bool) -> io::Result<InitOutcome> {
     let path = home.join(target.rel_path());
-    apply_to_file(&path, target == AgentTarget::Cursor, dry_run)
+    let primary = apply_to_file(&path, target == AgentTarget::Cursor, dry_run)?;
+    if target == AgentTarget::Agy {
+        let legacy = home.join(AGY_LEGACY_REL_PATH);
+        if legacy.exists() {
+            let legacy_res = apply_to_file(&legacy, false, dry_run)?;
+            if !matches!(primary, InitOutcome::AlreadyPresent(_)) {
+                return Ok(primary);
+            }
+            return Ok(legacy_res);
+        }
+    }
+    Ok(primary)
 }
 
-/// Idempotently creates or appends agent-agnostic `Code Mode` rules for `target` under `home`.
+/// Idempotently creates, appends, or upgrades tagged `Code Mode` rules for `target` under `home`.
 pub fn apply_code_mode_to_target(
     home: &Path,
     target: AgentTarget,
     dry_run: bool,
 ) -> io::Result<InitOutcome> {
     let path = home.join(target.rel_path());
-    apply_section_to_file(
+    let primary = apply_tagged_section_to_file(
         &path,
+        CODEMODE_TAG,
         CODE_MODE_HEADER,
         CODE_MODE_BLOCK,
         "Code Mode",
         target == AgentTarget::Cursor,
         dry_run,
+    )?;
+    if target == AgentTarget::Agy {
+        let legacy = home.join(AGY_LEGACY_REL_PATH);
+        if legacy.exists() {
+            let _ = apply_tagged_section_to_file(
+                &legacy,
+                CODEMODE_TAG,
+                CODE_MODE_HEADER,
+                CODE_MODE_BLOCK,
+                "Code Mode",
+                false,
+                dry_run,
+            )?;
+        }
+    }
+    Ok(primary)
+}
+
+/// Idempotently creates, appends, or upgrades tagged `tkr` rules in any Markdown file (e.g. `./AGENTS.md`).
+/// Never overwrites unrelated content or untagged legacy user edits.
+pub fn apply_to_file(path: &Path, is_cursor_mdc: bool, dry_run: bool) -> io::Result<InitOutcome> {
+    apply_tagged_section_to_file(
+        path,
+        TOKRIM_TAG,
+        HEADER,
+        RULE_BLOCK,
+        "tkr gh",
+        is_cursor_mdc,
+        dry_run,
     )
 }
 
-/// Idempotently creates or appends `tkr` rules to any Markdown file (e.g. `./AGENTS.md`).
-/// Never overwrites existing content.
-pub fn apply_to_file(path: &Path, is_cursor_mdc: bool, dry_run: bool) -> io::Result<InitOutcome> {
-    apply_section_to_file(path, HEADER, RULE_BLOCK, "tkr gh", is_cursor_mdc, dry_run)
+/// Wraps a Markdown header + rule block in versioned HTML comment delimiters.
+pub fn wrap_tagged_block(tag: &str, header: &str, block: &str) -> String {
+    let body = header.trim_start_matches('\n');
+    format!(
+        "<!-- {tag}:start version={ver} -->\n{body}{block}<!-- {tag}:end -->\n",
+        ver = env!("CARGO_PKG_VERSION")
+    )
 }
 
-/// Shared idempotent Markdown section appender used by both `tkr` rules and `--code-mode`.
-pub fn apply_section_to_file(
+/// Finds `<!-- <tag>:start ... -->` through `<!-- <tag>:end -->` in `content`.
+/// Returns `(start_byte, end_byte_exclusive, optional_version)`.
+pub fn find_tagged_block(content: &str, tag: &str) -> Option<(usize, usize, Option<String>)> {
+    let start_prefix = format!("<!-- {tag}:start");
+    let end_marker = format!("<!-- {tag}:end -->");
+
+    let start_idx = content.find(&start_prefix)?;
+    let after_prefix = &content[start_idx + start_prefix.len()..];
+    let open_end_rel = after_prefix.find("-->")?;
+    let header_attrs = after_prefix[..open_end_rel].trim();
+    let version = header_attrs
+        .split_whitespace()
+        .find_map(|tok| tok.strip_prefix("version="))
+        .map(str::to_string);
+
+    let search_from = start_idx + start_prefix.len() + open_end_rel + 3;
+    let end_rel = content[search_from..].find(&end_marker)?;
+    let mut end_idx = search_from + end_rel + end_marker.len();
+    if content[end_idx..].starts_with('\r') {
+        end_idx += 1;
+    }
+    if content[end_idx..].starts_with('\n') {
+        end_idx += 1;
+    }
+    Some((start_idx, end_idx, version))
+}
+
+/// Removes a tagged HTML block from `content`, returning `None` if the tag is absent.
+pub fn remove_tagged_block(content: &str, tag: &str) -> Option<String> {
+    let (start, end, _) = find_tagged_block(content, tag)?;
+    let before = content[..start].trim_end_matches(['\r', '\n']);
+    let after = content[end..].trim_start_matches(['\r', '\n']);
+    let out = match (before.is_empty(), after.is_empty()) {
+        (true, true) => String::new(),
+        (true, false) => after.to_string(),
+        (false, true) => format!("{before}\n"),
+        (false, false) => format!("{before}\n\n{after}"),
+    };
+    Some(out)
+}
+
+fn remove_tagged_rules_from_file(path: &Path, dry_run: bool) -> io::Result<InitOutcome> {
+    if !path.exists() {
+        return Ok(InitOutcome::AlreadyPresent(path.to_path_buf()));
+    }
+    let content = fs::read_to_string(path)?;
+    let mut updated = content.clone();
+    let mut changed = false;
+    for tag in [TOKRIM_TAG, CODEMODE_TAG] {
+        if let Some(next) = remove_tagged_block(&updated, tag) {
+            updated = next;
+            changed = true;
+        }
+    }
+    if !changed {
+        return Ok(InitOutcome::AlreadyPresent(path.to_path_buf()));
+    }
+    if dry_run {
+        return Ok(InitOutcome::WouldModify(path.to_path_buf()));
+    }
+    fs::write(path, updated)?;
+    Ok(InitOutcome::Removed(path.to_path_buf()))
+}
+
+/// Applies a version-tagged Markdown section to `path`, updating in place if the tag exists
+/// with outdated content/version and leaving legacy untagged sections untouched.
+pub fn apply_tagged_section_to_file(
     path: &Path,
+    tag: &str,
     header: &str,
     block: &str,
-    marker: &str,
+    legacy_marker: &str,
     is_cursor_mdc: bool,
     dry_run: bool,
 ) -> io::Result<InitOutcome> {
+    let wrapped = wrap_tagged_block(tag, header, block);
+
     if path.exists() {
         let content = fs::read_to_string(path)?;
-        if content.contains(marker) {
+        if let Some((start, end, _)) = find_tagged_block(&content, tag) {
+            if &content[start..end] == wrapped.as_str() {
+                return Ok(InitOutcome::AlreadyPresent(path.to_path_buf()));
+            }
+            if dry_run {
+                return Ok(InitOutcome::WouldModify(path.to_path_buf()));
+            }
+            let mut next = String::with_capacity(content.len() + wrapped.len());
+            next.push_str(&content[..start]);
+            next.push_str(&wrapped);
+            next.push_str(&content[end..]);
+            fs::write(path, next)?;
+            return Ok(InitOutcome::Updated(path.to_path_buf()));
+        }
+        if content.contains(legacy_marker) {
             return Ok(InitOutcome::AlreadyPresent(path.to_path_buf()));
         }
         if dry_run {
@@ -416,8 +610,10 @@ pub fn apply_section_to_file(
         if !content.is_empty() && !content.ends_with('\n') {
             file.write_all(b"\n")?;
         }
-        file.write_all(header.as_bytes())?;
-        file.write_all(block.as_bytes())?;
+        if !content.is_empty() && !content.ends_with("\n\n") {
+            file.write_all(b"\n")?;
+        }
+        file.write_all(wrapped.as_bytes())?;
         return Ok(InitOutcome::Appended(path.to_path_buf()));
     }
 
@@ -433,12 +629,28 @@ pub fn apply_section_to_file(
     if is_cursor_mdc {
         // Cursor `.mdc` rules use YAML frontmatter so they apply globally.
         file.write_all(
-            b"---\ndescription: Use tkr to compact gh and curl output\nalwaysApply: true\n---\n\n",
+            b"---\ndescription: Use tkr to compact gh, glab, kubectl, docker, git, pytest, and curl output\nalwaysApply: true\n---\n\n",
         )?;
     }
-    file.write_all(header.trim_start_matches('\n').as_bytes())?;
-    file.write_all(block.as_bytes())?;
+    file.write_all(wrapped.as_bytes())?;
     Ok(InitOutcome::Created(path.to_path_buf()))
+}
+
+/// Shared idempotent Markdown section appender used by both `tkr` rules and `--code-mode`.
+pub fn apply_section_to_file(
+    path: &Path,
+    header: &str,
+    block: &str,
+    marker: &str,
+    is_cursor_mdc: bool,
+    dry_run: bool,
+) -> io::Result<InitOutcome> {
+    let tag = if marker == "Code Mode" {
+        CODEMODE_TAG
+    } else {
+        TOKRIM_TAG
+    };
+    apply_tagged_section_to_file(path, tag, header, block, marker, is_cursor_mdc, dry_run)
 }
 
 fn run_project_init(
@@ -485,8 +697,16 @@ fn run_project_init(
     match apply_to_file(agents_md, false, false) {
         Ok(InitOutcome::Created(p)) => println!("[created] project AGENTS.md ({})", p.display()),
         Ok(InitOutcome::Appended(p)) => println!("[updated] project AGENTS.md ({})", p.display()),
-        Ok(InitOutcome::AlreadyPresent(_)) => {}
-        Ok(InitOutcome::WouldModify(_)) => {}
+        Ok(InitOutcome::Updated(p)) => {
+            println!(
+                "[upgraded] project AGENTS.md to v{} ({})",
+                env!("CARGO_PKG_VERSION"),
+                p.display()
+            )
+        }
+        Ok(InitOutcome::AlreadyPresent(_))
+        | Ok(InitOutcome::WouldModify(_))
+        | Ok(InitOutcome::Removed(_)) => {}
         Err(e) => {
             eprintln!("tkr init: failed for {}: {}", agents_md.display(), e);
             return 1;
@@ -502,13 +722,15 @@ fn run_project_init(
             false,
             dry_run,
         ) {
-            Ok(InitOutcome::Created(p)) | Ok(InitOutcome::Appended(p)) => {
+            Ok(InitOutcome::Created(p))
+            | Ok(InitOutcome::Appended(p))
+            | Ok(InitOutcome::Updated(p)) => {
                 println!("[codemode] added Code Mode to {}", p.display())
             }
             Ok(InitOutcome::AlreadyPresent(p)) => {
                 println!("[ok]       Code Mode already present ({})", p.display())
             }
-            Ok(InitOutcome::WouldModify(_)) => {}
+            Ok(InitOutcome::WouldModify(_)) | Ok(InitOutcome::Removed(_)) => {}
             Err(e) => {
                 eprintln!(
                     "tkr init: failed Code Mode for {}: {}",
@@ -570,9 +792,28 @@ pub fn run_doctor() -> i32 {
     if let Some(home) = home_dir() {
         for &target in AgentTarget::all() {
             let detected = home.join(target.detect_dir()).exists();
-            let rules_ok = apply_to_target(&home, target, true)
-                .map(|o| matches!(o, InitOutcome::AlreadyPresent(_)))
-                .unwrap_or(false);
+            let rules_path = home.join(target.rel_path());
+            let rule_status = if rules_path.exists() {
+                let content = fs::read_to_string(&rules_path).unwrap_or_default();
+                if let Some((_, _, ver)) = find_tagged_block(&content, TOKRIM_TAG) {
+                    let cur = env!("CARGO_PKG_VERSION");
+                    match ver.as_deref() {
+                        Some(v) if v == cur => format!("configured (v{v})"),
+                        Some(v) => format!("outdated (v{v} -> v{cur}, run `tkr init`)"),
+                        None => "configured (unversioned tag)".to_string(),
+                    }
+                } else if content.contains("tkr gh") {
+                    "configured (legacy untagged)".to_string()
+                } else if detected {
+                    "detected (run `tkr init`)".to_string()
+                } else {
+                    "not installed".to_string()
+                }
+            } else if detected {
+                "detected (run `tkr init`)".to_string()
+            } else {
+                "not installed".to_string()
+            };
             let hook_note = match target {
                 AgentTarget::Agy | AgentTarget::Claude => {
                     let hook_ok = apply_hook(&home, target, true)
@@ -582,14 +823,7 @@ pub fn run_doctor() -> i32 {
                 }
                 _ => "",
             };
-            let status = if rules_ok {
-                "configured"
-            } else if detected {
-                "detected (run `tkr init`)"
-            } else {
-                "not installed"
-            };
-            println!("  {:<12} {}{}", target.name(), status, hook_note);
+            println!("  {:<12} {}{}", target.name(), rule_status, hook_note);
         }
     }
 
@@ -655,6 +889,7 @@ fn print_help() {
            --project    Append tkr rules to ./AGENTS.md (for Groq CLI, Aider, etc.)\n  \
            --hook         Also install PreToolUse hook (Antigravity & Claude Code)\n  \
            --exclude-rtk  Add tkr-owned tools to rtk's [hooks].exclude_commands\n  \
+           --remove       Remove version-tagged tkr rules from agent config files\n  \
            --code-mode    Also add agent-agnostic Code Mode efficiency rules\n  \
            --yes, -y      Skip confirmation prompt\n  \
            --dry-run      Preview changes without writing files"
