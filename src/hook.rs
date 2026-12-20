@@ -129,6 +129,7 @@ pub fn rewrite_command(cmd: &str) -> Option<String> {
         "docker" => TargetTool::Docker,
         "git" => TargetTool::Git,
         "pytest" => TargetTool::Pytest,
+        "cargo" => TargetTool::Cargo,
         "curl" => TargetTool::Curl,
         "wget" => TargetTool::Wget,
         _ => return None,

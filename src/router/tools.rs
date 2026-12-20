@@ -320,6 +320,76 @@ pub(super) fn pytest_should_bypass(args: &[String]) -> bool {
     })
 }
 
+/// Returns true when `cargo` invocation is on the read-only/safe allowlist
+/// (`test`/`t`, `build`/`b`, `check`/`c`, `clippy`, `doc`, `bench`, `fmt --check`)
+/// and has no bypass flags (`--help`, `--version`, `--message-format=json*`, `--quiet`, `--nocapture`, `--list`).
+pub(super) fn cargo_should_bypass(args: &[String]) -> bool {
+    let mut subcommand: Option<&str> = None;
+    let mut has_check = false;
+    let mut after_double_dash = false;
+    let mut skip_next = false;
+
+    for arg in args {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if after_double_dash {
+            if arg == "--check" {
+                has_check = true;
+                continue;
+            }
+            if matches!(arg.as_str(), "--nocapture" | "--list" | "--help" | "-h") {
+                return true;
+            }
+            continue;
+        }
+        if arg == "--" {
+            after_double_dash = true;
+            continue;
+        }
+        if matches!(
+            arg.as_str(),
+            "--help" | "-h" | "--version" | "-V" | "--quiet" | "-q"
+        ) {
+            return true;
+        }
+        if arg == "--check" {
+            has_check = true;
+            continue;
+        }
+        if arg.starts_with("--message-format") {
+            if arg.contains("json") || arg == "--message-format" {
+                return true;
+            }
+            continue;
+        }
+        // Skip global cargo flags that take a separate value before the subcommand.
+        if subcommand.is_none()
+            && matches!(
+                arg.as_str(),
+                "--manifest-path" | "--config" | "-Z" | "--color" | "-C"
+            )
+        {
+            skip_next = true;
+            continue;
+        }
+        if subcommand.is_none() && !arg.starts_with('-') {
+            // Allow toolchain selector like `+nightly` before subcommand.
+            if arg.starts_with('+') {
+                continue;
+            }
+            subcommand = Some(arg.as_str());
+        }
+    }
+
+    match subcommand {
+        Some("test" | "t" | "build" | "b" | "check" | "c" | "clippy" | "doc" | "bench") => false,
+        Some("fmt") => !has_check,
+        _ => true,
+    }
+}
+
 /// Returns true when `curl` flags write to a file, upload, inspect headers, or print metadata.
 pub(super) fn curl_has_bypass_flag(args: &[String]) -> bool {
     args.iter().any(|arg| {

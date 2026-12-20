@@ -18,7 +18,7 @@ use std::{env, fs};
 /// so huge accidental binary downloads stay bounded in memory.
 pub const MAX_CAPTURE_BYTES: usize = 32 * 1024 * 1024;
 
-/// Result of running an upstream binary with `stdout` capture.
+/// Result of running an upstream binary with `stdout` (and optionally `stderr`) capture.
 pub struct ExecutionOutput {
     /// Captured `stdout` bytes (empty when `streamed_passthrough` is true).
     pub stdout: Vec<u8>,
@@ -26,6 +26,20 @@ pub struct ExecutionOutput {
     pub status: ExitStatus,
     /// True if `stdout` exceeded `MAX_CAPTURE_BYTES` and was streamed directly.
     pub streamed_passthrough: bool,
+}
+
+/// Result of running an upstream binary with both `stdout` and `stderr` captured.
+pub struct DualExecutionOutput {
+    /// Captured `stdout` bytes (empty when `stdout_streamed` is true).
+    pub stdout: Vec<u8>,
+    /// Captured `stderr` bytes (empty when `stderr_streamed` is true).
+    pub stderr: Vec<u8>,
+    /// Exit status of the child process.
+    pub status: ExitStatus,
+    /// True if `stdout` exceeded `MAX_CAPTURE_BYTES` and streamed directly.
+    pub stdout_streamed: bool,
+    /// True if `stderr` exceeded `MAX_CAPTURE_BYTES` and streamed directly.
+    pub stderr_streamed: bool,
 }
 
 /// Returns true if standard output is redirected to a regular file (`> out.txt`).
@@ -156,6 +170,76 @@ fn write_streaming_fallback(
     out.write_all(chunk)?;
     io::copy(pipe, out)?;
     Ok(())
+}
+
+/// Reads a child pipe up to `MAX_CAPTURE_BYTES`, streaming directly to `fallback` if exceeded.
+fn read_pipe_bounded(mut pipe: impl Read, is_stderr: bool) -> io::Result<(Vec<u8>, bool)> {
+    let mut captured = Vec::new();
+    let mut buf = [0u8; 65_536];
+    loop {
+        let n = pipe.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        if captured.len() + n > MAX_CAPTURE_BYTES {
+            let write_res = if is_stderr {
+                let mut err = io::stderr().lock();
+                write_streaming_fallback(&mut err, &captured, &buf[..n], &mut pipe)
+            } else {
+                let mut out = io::stdout().lock();
+                write_streaming_fallback(&mut out, &captured, &buf[..n], &mut pipe)
+            };
+            if let Err(e) = write_res
+                && e.kind() != io::ErrorKind::BrokenPipe
+            {
+                return Err(e);
+            }
+            captured.clear();
+            return Ok((captured, true));
+        }
+        captured.extend_from_slice(&buf[..n]);
+    }
+    Ok((captured, false))
+}
+
+/// Spawns the underlying binary capturing both `stdout` and `stderr` in parallel
+/// (preventing pipe deadlocks on compilers like `cargo`).
+pub fn execute_and_capture_both(
+    binary_path: &PathBuf,
+    args: &[String],
+) -> io::Result<DualExecutionOutput> {
+    let mut child = Command::new(binary_path)
+        .args(args)
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+
+    let err_pipe = child.stderr.take();
+    let err_handle = std::thread::spawn(move || -> io::Result<(Vec<u8>, bool)> {
+        match err_pipe {
+            Some(pipe) => read_pipe_bounded(pipe, true),
+            None => Ok((Vec::new(), false)),
+        }
+    });
+
+    let (stdout, stdout_streamed) = match child.stdout.take() {
+        Some(pipe) => read_pipe_bounded(pipe, false)?,
+        None => (Vec::new(), false),
+    };
+
+    let (stderr, stderr_streamed) = err_handle
+        .join()
+        .map_err(|_| io::Error::other("stderr reader thread panicked"))??;
+
+    let status = child.wait()?;
+    Ok(DualExecutionOutput {
+        stdout,
+        stderr,
+        status,
+        stdout_streamed,
+        stderr_streamed,
+    })
 }
 
 /// Executes the underlying binary with all streams inherited (full passthrough).
