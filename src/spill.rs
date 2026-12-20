@@ -147,11 +147,18 @@ pub fn maybe_spill(
 
     let saved_final = raw.len().saturating_sub(out.len());
     let pct = (saved_final * 100).checked_div(raw.len()).unwrap_or(0);
+    // Only attach line/error drop metadata on text pipelines; JSON compaction is structural.
+    let drop_summary = if cfg.pointer_on_stdout {
+        format_drop_summary(raw, &out)
+    } else {
+        String::new()
+    };
     let pointer = format!(
-        "[tkr: compacted {} -> {} ({}% saved) | raw: {}]",
+        "[tkr: compacted {} -> {} ({}% saved{}) | raw: {}]",
         fmt_bytes(raw.len()),
         fmt_bytes(out.len()),
         pct,
+        drop_summary,
         path.display()
     );
     if cfg.pointer_on_stdout {
@@ -261,6 +268,34 @@ fn error_focused_cap_utf8(bytes: &[u8], max_bytes: usize) -> Vec<u8> {
     out
 }
 
+/// Formats line-drop and unshown error-like counts for text spill pointers.
+fn format_drop_summary(raw: &[u8], out: &[u8]) -> String {
+    let (raw_lines, raw_errs) = count_lines_and_errors(raw);
+    let (out_lines, out_errs) = count_lines_and_errors(out);
+    let dropped = raw_lines.saturating_sub(out_lines);
+    let unshown_errs = raw_errs.saturating_sub(out_errs);
+    match (dropped > 0, unshown_errs > 0) {
+        (true, true) => format!(", -{dropped} lines, {unshown_errs} err-like in raw not shown"),
+        (true, false) => format!(", -{dropped} lines"),
+        (false, true) => format!(", {unshown_errs} err-like in raw not shown"),
+        (false, false) => String::new(),
+    }
+}
+
+/// Counts total lines and error-like lines in a UTF-8 buffer (lossy).
+fn count_lines_and_errors(bytes: &[u8]) -> (usize, usize) {
+    let text = String::from_utf8_lossy(bytes);
+    let mut lines = 0usize;
+    let mut errs = 0usize;
+    for line in text.lines() {
+        lines += 1;
+        if is_error_line(line) {
+            errs += 1;
+        }
+    }
+    (lines, errs)
+}
+
 /// Matches common compiler, test-runner, and CI failure markers.
 fn is_error_line(line: &str) -> bool {
     let lower = line.to_ascii_lowercase();
@@ -268,6 +303,8 @@ fn is_error_line(line: &str) -> bool {
         || lower.contains("error:")
         || lower.contains("##[error]")
         || lower.contains("panicked at")
+        || lower.contains("panic:")
+        || lower.contains("fatal:")
         || lower.contains("traceback (most recent")
         || line.contains("FAIL ")
         || line.contains("FAILED")

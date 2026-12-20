@@ -24,6 +24,7 @@ BENCH_DIR = Path(__file__).resolve().parent
 TARGETS_PATH = BENCH_DIR / "targets.json"
 TOOL_TEMPLATE_PATH = BENCH_DIR / "template.md"
 ROOT_TEMPLATE_PATH = BENCH_DIR / "root_template.md"
+RESULTS_DIR = BENCH_DIR / "results"
 DEFAULT_CACHE_PATH = Path("/tmp/tkr_bench_results.json")
 
 
@@ -190,25 +191,79 @@ def render_root_report(all_results: list[dict], template: str, env_line: str, da
     )
 
 
+def write_json_atomic(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def load_existing_results(results_dir: Path, cache_path: Path) -> tuple[dict[str, dict], str, str]:
+    """Loads per-tool JSON files from results_dir, falling back to legacy cache_path."""
+    by_id: dict[str, dict] = {}
+    env_line = ""
+    date_str = ""
+
+    if results_dir.is_dir():
+        for p in sorted(results_dir.glob("*.json")):
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+                if "id" in data and "targets" in data:
+                    by_id[data["id"]] = data
+                    date_str = max(date_str, data.get("date", ""))
+                    if not env_line and data.get("env"):
+                        env_line = data["env"]
+            except Exception:
+                continue
+
+    if not by_id and cache_path.exists():
+        try:
+            payload = json.loads(cache_path.read_text(encoding="utf-8"))
+            env_line = payload.get("env", env_line)
+            date_str = payload.get("date", date_str)
+            for r in payload.get("results", []):
+                if "id" in r and "targets" in r:
+                    by_id[r["id"]] = r
+        except Exception:
+            pass
+
+    return by_id, env_line, date_str
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run tokrim benchmarks and generate Markdown reports.")
     parser.add_argument("--tool", action="append", help="Tool id to run (repeatable, e.g. --tool gh)")
     parser.add_argument("--tkr", help="Path to tkr binary")
     parser.add_argument("--rtk", help="Path to rtk binary (optional)")
-    parser.add_argument("--cache", default=str(DEFAULT_CACHE_PATH), help="JSON results cache path")
-    parser.add_argument("--from-cache", action="store_true", help="Re-render Markdown from cached JSON without running commands")
+    parser.add_argument("--results-dir", default=str(RESULTS_DIR), help="Per-tool JSON results directory")
+    parser.add_argument("--cache", default=str(DEFAULT_CACHE_PATH), help="Combined JSON results cache path")
+    parser.add_argument(
+        "--from-cache",
+        "--report-only",
+        dest="from_cache",
+        action="store_true",
+        help="Re-render Markdown reports from stored per-tool JSON (or --cache) without running commands",
+    )
     args = parser.parse_args()
 
+    results_dir = Path(args.results_dir)
     cache_path = Path(args.cache)
     config = json.loads(TARGETS_PATH.read_text(encoding="utf-8"))
     tool_template = TOOL_TEMPLATE_PATH.read_text(encoding="utf-8")
     root_template = ROOT_TEMPLATE_PATH.read_text(encoding="utf-8")
 
+    existing_by_id, cached_env, cached_date = load_existing_results(results_dir, cache_path)
+
     if args.from_cache:
-        payload = json.loads(cache_path.read_text(encoding="utf-8"))
-        env_line = payload["env"]
-        date_str = payload["date"]
-        results = payload["results"]
+        if not existing_by_id:
+            raise SystemExit(f"error: no cached results found in {results_dir} or {cache_path}")
+        env_line = cached_env or "unknown"
+        date_str = cached_date or dt.date.today().isoformat()
+        ordered_ids = [t["id"] for t in config["tools"]]
+        results = [existing_by_id[tid] for tid in ordered_ids if tid in existing_by_id]
+        for tid, data in existing_by_id.items():
+            if tid not in ordered_ids:
+                results.append(data)
     else:
         tkr_bin = resolve_tkr(args.tkr)
         rtk_bin = args.rtk or shutil.which("rtk")
@@ -216,13 +271,6 @@ def main() -> int:
         rtk_ver = get_version(rtk_bin) if rtk_bin else "not installed"
         env_line = f"{platform.system()} ({platform.machine()}), `{tkr_ver}`, `{rtk_ver}`"
         date_str = dt.date.today().isoformat()
-
-        existing_by_id: dict[str, dict] = {}
-        if cache_path.exists():
-            try:
-                existing_by_id = {r["id"]: r for r in json.loads(cache_path.read_text(encoding="utf-8")).get("results", [])}
-            except Exception:
-                existing_by_id = {}
 
         selected = set(args.tool or [])
         results = []
@@ -266,30 +314,37 @@ def main() -> int:
                         "tkr_bytes": tkr_b,
                     }
                 )
-            results.append(
-                {
-                    "id": tid,
-                    "title": tool_cfg["title"],
-                    "report_path": tool_cfg["report_path"],
-                    "notes": tool_cfg.get("notes", []),
-                    "targets": measured,
-                }
-            )
+            tool_res = {
+                "id": tid,
+                "title": tool_cfg["title"],
+                "report_path": tool_cfg["report_path"],
+                "date": date_str,
+                "env": env_line,
+                "notes": tool_cfg.get("notes", []),
+                "targets": measured,
+            }
+            write_json_atomic(results_dir / f"{tid}.json", tool_res)
+            results.append(tool_res)
 
-        cache_path.write_text(
-            json.dumps({"date": date_str, "env": env_line, "results": results}, indent=2),
-            encoding="utf-8",
-        )
+        write_json_atomic(cache_path, {"date": date_str, "env": env_line, "results": results})
 
     for res in results:
         out_path = ROOT / res["report_path"]
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(render_tool_report(res, tool_template, env_line, date_str), encoding="utf-8")
+        out_path.write_text(
+            render_tool_report(
+                res,
+                tool_template,
+                res.get("env", env_line),
+                res.get("date", date_str),
+            ),
+            encoding="utf-8",
+        )
         print(f"[wrote] {res['report_path']}")
 
-    if not args.tool:
-        (ROOT / "REPORT.md").write_text(render_root_report(results, root_template, env_line, date_str), encoding="utf-8")
-        print("[wrote] REPORT.md")
+    # Always regenerate REPORT.md from all stored tool results so selective runs never leave it stale.
+    (ROOT / "REPORT.md").write_text(render_root_report(results, root_template, env_line, date_str), encoding="utf-8")
+    print("[wrote] REPORT.md")
     return 0
 
 

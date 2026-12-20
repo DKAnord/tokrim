@@ -203,7 +203,52 @@ TASKS: list[dict[str, Any]] = [
             "Return a concise structured summary: pass/skip/xfail/warning counts for `test_pass.py`, and for `test_fail.py` list each failing/errored test, its exception message, and any captured stdout line."
         ),
     },
+    {
+        "id": "raw_recall_middle",
+        "tool_group": "recall",
+        "title": "Forced .raw Recall & Fact-Check (local JSON payload)",
+        "requires": ["curl"],
+        "preflight": ["test", "-f", "/tmp/tkr_recall_fixture.json"],
+        "expected_facts": ["ERR_MIDDLE_NEEDLE_742", "checksum_mismatch", "147"],
+        "prompt": (
+            "Run this command directly (no pipes, no `jq`, no redirects):\n"
+            "1. `curl -sL file:///tmp/tkr_recall_fixture.json`\n"
+            "Find the record whose `error_code` starts with `ERR_MIDDLE_NEEDLE_`. "
+            "If the output is truncated or compacted, follow the `.raw` file pointer using `grep_file` or `read_file` to find it. "
+            "Return its exact `index`, `error_code`, and `reason`."
+        ),
+    },
 ]
+
+
+def ensure_recall_fixture() -> Path:
+    """Writes a deterministic large local JSON fixture with a middle-of-array needle."""
+    path = Path("/tmp/tkr_recall_fixture.json")
+    if path.is_file():
+        return path
+    records = []
+    for i in range(250):
+        if i == 147:
+            records.append(
+                {
+                    "index": 147,
+                    "status": "error",
+                    "error_code": "ERR_MIDDLE_NEEDLE_742",
+                    "reason": "checksum_mismatch",
+                    "detail": "artifact sha256 verification failed during deploy stage",
+                }
+            )
+        else:
+            records.append(
+                {
+                    "index": i,
+                    "status": "ok",
+                    "service": f"worker-{i % 8}",
+                    "message": f"completed batch job {i} without warnings",
+                }
+            )
+    path.write_text(json.dumps({"total": len(records), "records": records}, indent=2), encoding="utf-8")
+    return path
 
 
 TOOLS_SCHEMA = [
@@ -887,8 +932,19 @@ def render_report(
         tok_cut = "baseline" if m == "raw" else f"**{pct_saved(a['total_tokens'], raw_tot)}**"
         rec = f"{a['greps']} / {a['reads']} / {a['recalls']}"
         acc = f"{a['facts_passed']}/{a['facts_total']}"
+        tok_str = f"{a['total_tokens']:,} ({tok_cut})"
+        spread_vals = [
+            (r["min_tokens"], r["max_tokens"])
+            for t in results
+            for r in [t["modes"][m]]
+            if "min_tokens" in r and "max_tokens" in r and r["min_tokens"] != r["max_tokens"]
+        ]
+        if spread_vals:
+            lo = sum(t["modes"][m].get("min_tokens", t["modes"][m]["total_tokens"]) for t in results)
+            hi = sum(t["modes"][m].get("max_tokens", t["modes"][m]["total_tokens"]) for t in results)
+            tok_str += f" [spread {lo:,}–{hi:,}]"
         lines.append(
-            f"| `{m}` | {a['total_tokens']:,} ({tok_cut}) | {a['turns']} | {a['shell_calls']} | "
+            f"| `{m}` | {tok_str} | {a['turns']} | {a['shell_calls']} | "
             f"{a['repeated']} | {a['failed']} | {a['spills']} | {rec} | "
             f"{a['iso_out_bytes']:,} B ({iso_cut}) | {acc} |"
         )
@@ -1023,14 +1079,19 @@ def main() -> int:
     parser.add_argument("--rtk-bin", default="rtk")
     parser.add_argument("--report", type=Path, default=DEFAULT_REPORT)
     parser.add_argument("--json-out", type=Path, default=DEFAULT_JSON_OUT)
-    parser.add_argument("--tool", default="", help="Comma-separated tool groups (gh,glab,kubectl,docker,curl_wget)")
+    parser.add_argument("--tool", default="", help="Comma-separated tool groups (gh,glab,kubectl,docker,git,pytest,curl_wget,recall)")
     parser.add_argument("--only", default="", help="Comma-separated task IDs to run")
+    parser.add_argument("--runs", type=int, default=1, help="Number of runs per task/mode for variance reporting (default: 1)")
     parser.add_argument(
         "--resume",
         action="store_true",
         help="Reuse completed tasks/modes from --json-out if present",
     )
     args = parser.parse_args()
+    if args.runs < 1:
+        print("error: --runs must be >= 1", file=sys.stderr)
+        return 2
+    ensure_recall_fixture()
 
     default_url, default_model, env_var = DEFAULT_ENDPOINTS[args.provider]
     base_url = args.base_url or default_url
@@ -1092,14 +1153,30 @@ def main() -> int:
             if mode in mode_results:
                 print(f"  -> mode={mode} (resumed from cache)")
                 continue
-            print(f"  -> running mode={mode} ...", flush=True)
-            mode_results[mode] = run_task_in_mode(
-                task, mode, args.provider, api_key, base_url, model, args.tkr_bin, args.rtk_bin
-            )
+            print(f"  -> running mode={mode} (runs={args.runs}) ...", flush=True)
+            samples = [
+                run_task_in_mode(
+                    task, mode, args.provider, api_key, base_url, model, args.tkr_bin, args.rtk_bin
+                )
+                for _ in range(args.runs)
+            ]
+            samples_sorted = sorted(samples, key=lambda s: s["total_tokens"])
+            chosen = dict(samples_sorted[len(samples_sorted) // 2])
+            if args.runs > 1:
+                chosen["run_count"] = args.runs
+                chosen["min_tokens"] = samples_sorted[0]["total_tokens"]
+                chosen["max_tokens"] = samples_sorted[-1]["total_tokens"]
+                chosen["token_samples"] = [s["total_tokens"] for s in samples]
+            mode_results[mode] = chosen
             save_progress()
             mr = mode_results[mode]
+            spread = (
+                f" spread=[{mr['min_tokens']:,}..{mr['max_tokens']:,}]"
+                if args.runs > 1
+                else ""
+            )
             print(
-                f"     turns={mr['turns']} tokens={mr['total_tokens']:,} "
+                f"     turns={mr['turns']} tokens={mr['total_tokens']:,}{spread} "
                 f"shell={mr['shell_call_count']} rep={mr['repeated_shell_calls']} "
                 f"grep={mr['grep_calls']} fail={mr['failed_shell_calls']} "
                 f"iso_cut={mr['iso_cut_pct']}%"
