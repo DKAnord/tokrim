@@ -28,6 +28,7 @@ use tokrim::transformer::logs::LogsTransformer;
 use tokrim::transformer::markdown::MarkdownTransformer;
 use tokrim::transformer::pytest::PytestTransformer;
 use tokrim::transformer::{TransformContext, Transformer};
+use tokrim::update;
 
 fn main() {
     let argv: Vec<String> = std::env::args().collect();
@@ -43,12 +44,21 @@ fn main() {
                 exit(0);
             }
             "init" => exit(init::run_init(&argv[2..])),
-            "doctor" => exit(init::run_doctor()),
+            "doctor" => {
+                let code = init::run_doctor();
+                update::check_and_notify(false);
+                exit(code);
+            }
             "hook" => exit(hook::run_hook(&argv[2..])),
             "pipe" => exit(run_pipe(&argv[2..])),
-            "stats" => exit(stats::run_stats(&argv[2..])),
+            "stats" => {
+                let code = stats::run_stats(&argv[2..]);
+                update::check_and_notify(false);
+                exit(code);
+            }
             "completions" => exit(completions::run_completions(&argv[2..])),
             "update" | "upgrade" => exit(run_update(&argv[2..])),
+            "__check-update" => exit(update::run_background_check()),
             _ => {}
         }
     }
@@ -166,6 +176,7 @@ fn run_proxy(tool: TargetTool, args: &[String]) -> i32 {
         return 1;
     }
 
+    update::check_and_notify(true);
     exit_code_from_status(exec.status)
 }
 
