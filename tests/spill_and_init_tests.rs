@@ -405,3 +405,99 @@ fn rtk_exclusions_preserve_toml_and_merge_idempotently() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn tagged_rules_upgrade_in_place_and_remove_cleanly() {
+    use tokrim::init::{
+        AgentTarget, CODEMODE_TAG, InitOutcome, TOKRIM_TAG, apply_code_mode_to_target,
+        apply_to_file, apply_to_target, find_tagged_block, remove_tagged_block,
+    };
+
+    let tmp = std::env::temp_dir().join(format!("tokrim-tags-{}", fastrand::u64(..)));
+    let gemini_md = tmp.join(".gemini").join("GEMINI.md");
+    fs::create_dir_all(gemini_md.parent().unwrap()).unwrap();
+
+    // 1. Seed file with user header, outdated v0.1.0 tagged block, and user footer.
+    let seeded = "\
+# My Personal Rules\n\
+Keep answers brief.\n\
+\n\
+<!-- tokrim:start version=0.1.0 -->\n\
+## Old Title\n\
+- old rule\n\
+<!-- tokrim:end -->\n\
+\n\
+# Footer\n\
+User note stays intact.\n";
+    fs::write(&gemini_md, seeded).unwrap();
+
+    let (_, _, old_ver) = find_tagged_block(seeded, TOKRIM_TAG).unwrap();
+    assert_eq!(old_ver.as_deref(), Some("0.1.0"));
+
+    // 2. Upgrade in place to current version without disturbing user text.
+    assert!(matches!(
+        apply_to_file(&gemini_md, false, false).unwrap(),
+        InitOutcome::Updated(_)
+    ));
+    let upgraded = fs::read_to_string(&gemini_md).unwrap();
+    assert!(upgraded.contains("# My Personal Rules"));
+    assert!(upgraded.contains("Keep answers brief."));
+    assert!(upgraded.contains("# Footer"));
+    assert!(upgraded.contains("User note stays intact."));
+    assert!(!upgraded.contains("old rule"));
+    assert!(upgraded.contains(&format!(
+        "<!-- tokrim:start version={} -->",
+        env!("CARGO_PKG_VERSION")
+    )));
+
+    // 3. Re-running is idempotent.
+    assert!(matches!(
+        apply_to_file(&gemini_md, false, false).unwrap(),
+        InitOutcome::AlreadyPresent(_)
+    ));
+
+    // 4. Separate Code Mode tag installs and removes independently.
+    assert!(matches!(
+        apply_code_mode_to_target(&tmp, AgentTarget::Agy, false).unwrap(),
+        InitOutcome::Created(_) | InitOutcome::Appended(_)
+    ));
+    let with_cm = fs::read_to_string(&gemini_md).unwrap();
+    assert!(find_tagged_block(&with_cm, CODEMODE_TAG).is_some());
+    assert!(find_tagged_block(&with_cm, TOKRIM_TAG).is_some());
+
+    let removed_cm = remove_tagged_block(&with_cm, CODEMODE_TAG).unwrap();
+    assert!(find_tagged_block(&removed_cm, CODEMODE_TAG).is_none());
+    assert!(find_tagged_block(&removed_cm, TOKRIM_TAG).is_some());
+
+    let removed_all = remove_tagged_block(&removed_cm, TOKRIM_TAG).unwrap();
+    assert!(removed_all.contains("# My Personal Rules"));
+    assert!(removed_all.contains("User note stays intact."));
+    assert!(!removed_all.contains("tokrim:start"));
+
+    // 5. Legacy antigravity/GEMINI.md is NOT created if absent, and IS synced if present.
+    let legacy = tmp.join(".gemini").join("antigravity").join("GEMINI.md");
+    assert!(!legacy.exists());
+    let _ = apply_to_target(&tmp, AgentTarget::Agy, false).unwrap();
+    assert!(!legacy.exists());
+
+    fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+    fs::write(&legacy, "# Legacy\n").unwrap();
+    assert!(matches!(
+        apply_to_target(&tmp, AgentTarget::Agy, false).unwrap(),
+        InitOutcome::Appended(_)
+    ));
+    let legacy_content = fs::read_to_string(&legacy).unwrap();
+    assert!(find_tagged_block(&legacy_content, TOKRIM_TAG).is_some());
+
+    // 6. Legacy untagged file containing "tkr gh" is never blindly overwritten.
+    let untagged = tmp.join("UNTAGGED.md");
+    let untagged_text = "## Token-Saving\n- Use tkr gh for PRs\n";
+    fs::write(&untagged, untagged_text).unwrap();
+    assert!(matches!(
+        apply_to_file(&untagged, false, false).unwrap(),
+        InitOutcome::AlreadyPresent(_)
+    ));
+    assert_eq!(fs::read_to_string(&untagged).unwrap(), untagged_text);
+
+    let _ = fs::remove_dir_all(&tmp);
+}
