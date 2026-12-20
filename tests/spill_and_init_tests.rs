@@ -104,6 +104,70 @@ fn spill_tier2_prioritizes_middle_error_context_over_naive_head_tail() {
 }
 
 #[test]
+fn spill_pointer_reports_dropped_lines_and_unshown_errors_for_text_only() {
+    let tmp = std::env::temp_dir().join(format!("tokrim-test-drops-{}", fastrand::u64(..)));
+    let cfg_text = SpillConfig {
+        dir: tmp.clone(),
+        min_raw_bytes: 128,
+        min_saved_bytes: 32,
+        max_output_bytes: 400,
+        ttl_secs: 3600,
+        pointer_on_stdout: true,
+        cap_utf8_on_overflow: true,
+    };
+
+    // Two distinct error clusters separated by noise: Tier-2 keeps the first, drops the second.
+    let mut log = String::new();
+    for i in 0..40 {
+        log.push_str(&format!("info step {i}\n"));
+    }
+    log.push_str("error[E0001]: first failure\n");
+    for i in 40..120 {
+        log.push_str(&format!("info middle {i}\n"));
+    }
+    log.push_str("fatal: second hidden failure\n");
+    log.push_str("panic: third hidden failure\n");
+    for i in 120..160 {
+        log.push_str(&format!("info tail {i}\n"));
+    }
+
+    let text_out = maybe_spill(log.as_bytes(), log.as_bytes(), "gh", &cfg_text).unwrap();
+    let pointer = text_out.pointer.expect("pointer must exist");
+    assert!(
+        pointer.contains("lines"),
+        "expected line delta in {pointer}"
+    );
+    assert!(
+        pointer.contains("2 err-like in raw not shown"),
+        "expected unshown error count in {pointer}"
+    );
+
+    // JSON pipeline pointers stay minimal on stderr (no line/error drop suffix).
+    let cfg_json = SpillConfig {
+        dir: tmp.clone(),
+        min_raw_bytes: 128,
+        min_saved_bytes: 32,
+        max_output_bytes: 32_768,
+        ttl_secs: 3600,
+        pointer_on_stdout: false,
+        cap_utf8_on_overflow: false,
+    };
+    let json_raw = format!("{{\"items\":[{}]}}", vec!["\"x\""; 200].join(","));
+    let json_out = maybe_spill(json_raw.as_bytes(), b"{\"items\":[]}", "gh", &cfg_json).unwrap();
+    let json_ptr = json_out.pointer.expect("json pointer must exist");
+    assert!(
+        !json_ptr.contains("lines"),
+        "json pointer must stay minimal: {json_ptr}"
+    );
+    assert!(
+        !json_ptr.contains("err-like"),
+        "json pointer must stay minimal: {json_ptr}"
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
 fn init_configures_all_agents_idempotently_and_supports_dry_run() {
     use tokrim::init::{AgentTarget, InitOutcome, apply_to_target};
 
