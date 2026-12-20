@@ -17,3 +17,4 @@ pub mod runner;
 pub mod spill;
 pub mod stats;
 pub mod transformer;
+pub mod update;

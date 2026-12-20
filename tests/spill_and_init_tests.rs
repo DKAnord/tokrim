@@ -501,3 +501,47 @@ User note stays intact.\n";
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn update_check_semver_cache_and_rate_limit() {
+    use tokrim::update::{
+        NOTIFY_INTERVAL_SECS, UpdateState, format_notice, is_newer_version, maybe_build_notice,
+        parse_semver, read_state, write_state,
+    };
+
+    // SemVer parsing and comparison (including multi-digit minor/patch and pre-releases).
+    assert_eq!(parse_semver("v1.2.3"), Some((1, 2, 3)));
+    assert_eq!(parse_semver("0.10.0"), Some((0, 10, 0)));
+    assert_eq!(parse_semver("1.2.3-rc.1"), None);
+    assert!(is_newer_version("0.9.9", "0.10.0"));
+    assert!(is_newer_version("1.0.1", "v1.1.0"));
+    assert!(!is_newer_version("1.0.1", "1.0.1"));
+    assert!(!is_newer_version("1.2.0", "1.1.9"));
+    assert!(!is_newer_version("1.0.0", "1.0.1-beta.1"));
+
+    // Exact notice format.
+    assert_eq!(
+        format_notice("v1.2.0", "1.0.1"),
+        "[tkr: v1.2.0 available (current: v1.0.1) — run `tkr update`]"
+    );
+
+    // Rate limiting on wrapped commands vs always-show on doctor/stats.
+    let state = UpdateState {
+        last_checked_unix: 1000,
+        latest_version: Some("1.2.0".to_string()),
+        last_notified_unix: 1000,
+    };
+    assert!(maybe_build_notice(&state, "1.0.1", 1000 + 60, true).is_none());
+    assert!(maybe_build_notice(&state, "1.0.1", 1000 + 60, false).is_some());
+    assert!(maybe_build_notice(&state, "1.0.1", 1000 + NOTIFY_INTERVAL_SECS, true).is_some());
+    assert!(maybe_build_notice(&state, "1.2.0", 1000 + NOTIFY_INTERVAL_SECS, false).is_none());
+
+    // Atomic JSON persistence round-trip.
+    let tmp = std::env::temp_dir().join(format!("tokrim-update-{}", fastrand::u64(..)));
+    let path = tmp.join("tokrim").join("update.json");
+    write_state(&path, &state).unwrap();
+    let loaded = read_state(&path).unwrap();
+    assert_eq!(loaded, state);
+
+    let _ = fs::remove_dir_all(&tmp);
+}
