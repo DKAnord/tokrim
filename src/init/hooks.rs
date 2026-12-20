@@ -81,7 +81,6 @@ fn apply_hook_agy(home: &Path, dry_run: bool) -> io::Result<InitOutcome> {
         .join("plugins")
         .join("tokrim");
     let hooks_path = plugin_dir.join("hooks.json");
-    let plugin_path = plugin_dir.join("plugin.json");
 
     if hooks_path.exists()
         && fs::read_to_string(&hooks_path)
@@ -95,11 +94,7 @@ fn apply_hook_agy(home: &Path, dry_run: bool) -> io::Result<InitOutcome> {
     }
 
     fs::create_dir_all(&plugin_dir)?;
-    let plugin_json = json!({
-        "name": "tokrim",
-        "version": env!("CARGO_PKG_VERSION"),
-        "description": "Antigravity plugin for transparent gh, glab, kubectl, curl, and wget compaction using tkr"
-    });
+    write_agy_plugin_manifest(&plugin_dir)?;
     let hook_cmd = resolve_tkr_hook_command("antigravity");
     let hooks_json = json!({
         "tokrim-rewrite": {
@@ -115,14 +110,26 @@ fn apply_hook_agy(home: &Path, dry_run: bool) -> io::Result<InitOutcome> {
         }
     });
     fs::write(
-        &plugin_path,
-        serde_json::to_string_pretty(&plugin_json)? + "\n",
-    )?;
-    fs::write(
         &hooks_path,
         serde_json::to_string_pretty(&hooks_json)? + "\n",
     )?;
     Ok(InitOutcome::Created(hooks_path))
+}
+
+/// Ensures `~/.gemini/config/plugins/tokrim/plugin.json` exists with the current version
+/// and tool list so `agy plugin validate --strict` passes for rules-only or hook+rules installs.
+pub(super) fn write_agy_plugin_manifest(plugin_dir: &Path) -> io::Result<()> {
+    fs::create_dir_all(plugin_dir)?;
+    let plugin_path = plugin_dir.join("plugin.json");
+    let plugin_json = json!({
+        "name": "tokrim",
+        "version": env!("CARGO_PKG_VERSION"),
+        "description": "Antigravity plugin for transparent gh, glab, kubectl, docker, git, pytest, cargo, curl, and wget compaction using tkr"
+    });
+    fs::write(
+        &plugin_path,
+        serde_json::to_string_pretty(&plugin_json)? + "\n",
+    )
 }
 
 fn apply_hook_claude(home: &Path, dry_run: bool) -> io::Result<InitOutcome> {

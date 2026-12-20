@@ -9,7 +9,7 @@ use std::path::Path;
 mod tools;
 pub(crate) use tools::gh_positional_subcommands;
 use tools::{
-    curl_has_bypass_flag, docker_format_value, docker_positional_subcommands,
+    cargo_should_bypass, curl_has_bypass_flag, docker_format_value, docker_positional_subcommands,
     git_positional_subcommands, glab_positional_subcommands, is_docker_allowlisted,
     is_gh_allowlisted, is_git_allowlisted, is_glab_allowlisted, is_kubectl_allowlisted,
     kubectl_output_format, kubectl_positional_subcommands, pytest_should_bypass,
@@ -25,6 +25,7 @@ pub enum TargetTool {
     Docker,
     Git,
     Pytest,
+    Cargo,
     Curl,
     Wget,
     Unknown,
@@ -40,6 +41,7 @@ impl TargetTool {
             TargetTool::Docker => "docker",
             TargetTool::Git => "git",
             TargetTool::Pytest => "pytest",
+            TargetTool::Cargo => "cargo",
             TargetTool::Curl => "curl",
             TargetTool::Wget => "wget",
             TargetTool::Unknown => "unknown",
@@ -54,6 +56,7 @@ impl TargetTool {
             "docker" => TargetTool::Docker,
             "git" => TargetTool::Git,
             "pytest" => TargetTool::Pytest,
+            "cargo" => TargetTool::Cargo,
             "curl" => TargetTool::Curl,
             "wget" => TargetTool::Wget,
             _ => TargetTool::Unknown,
@@ -86,6 +89,7 @@ pub enum Pipeline {
     Diff,
     Git,
     Pytest,
+    Cargo,
     List,
     Json(JsonProfile),
     Html,
@@ -108,6 +112,7 @@ pub fn parse_invocation(argv: &[String]) -> Option<(TargetTool, Vec<String>)> {
         | TargetTool::Docker
         | TargetTool::Git
         | TargetTool::Pytest
+        | TargetTool::Cargo
         | TargetTool::Curl
         | TargetTool::Wget => Some((TargetTool::from_name(bin_name), argv[1..].to_vec())),
         TargetTool::Unknown => {
@@ -254,6 +259,7 @@ pub fn should_bypass(tool: TargetTool, args: &[String]) -> bool {
             !is_git_allowlisted(args)
         }
         TargetTool::Pytest => pytest_should_bypass(args),
+        TargetTool::Cargo => cargo_should_bypass(args),
         TargetTool::Curl => curl_has_bypass_flag(args),
         TargetTool::Wget => wget_should_bypass(args),
         TargetTool::Unknown => true,
@@ -402,6 +408,7 @@ pub fn select_pipeline(tool: TargetTool, args: &[String], payload: &[u8]) -> Pip
             }
         }
         TargetTool::Pytest => Pipeline::Pytest,
+        TargetTool::Cargo => Pipeline::Cargo,
         TargetTool::Curl | TargetTool::Wget => {
             let body = strip_http_headers_if_present(payload);
             let trimmed = trim_ascii_start(body);

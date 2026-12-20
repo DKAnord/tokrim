@@ -16,7 +16,7 @@ pub mod rtk;
 pub use hooks::{apply_hook, resolve_tkr_hook_command};
 
 const RULE_BLOCK: &str = "\
-- **TKR for GitHub, GitLab, Kubernetes, Docker, Git, Pytest & HTTP:** Prefix `gh` (`pr`, `issue`, `run`, `workflow`, `release`, `repo`, `search`, `cache`, `label`, `status`, `gist list`, `api`), `glab` (`mr`, `issue`, `ci`, `release`, `repo`, `label`, `api`), `kubectl` (`get`, `describe`, `logs`, `events`, `top`, `explain`, `rollout`, `api-resources`), `docker` (`ps`, `images`, `logs`, `inspect`, `compose logs/ps`, `info`, `stats --no-stream`), `git` (`diff`, `show`, `log`, `status`, `branch`, `stash list/show`), `pytest`, `curl`, and `wget` with `tkr` instead of `rtk` or bare commands (`tkr gh ...`, `tkr glab ...`, `tkr kubectl ...`, `tkr docker ...`, `tkr git ...`, `tkr pytest ...`, `tkr curl ...`, `tkr wget ...`). Skip `tkr` when you already filter with `--jq`, `--template`, `-o jsonpath`, or pipes (`| jq`, `| grep`), and never chain `rtk` and `tkr` together.\n\
+- **TKR for GitHub, GitLab, Kubernetes, Docker, Git, Pytest, Cargo & HTTP:** Prefix `gh` (`pr`, `issue`, `run`, `workflow`, `release`, `repo`, `search`, `cache`, `label`, `status`, `gist list`, `api`), `glab` (`mr`, `issue`, `ci`, `release`, `repo`, `label`, `api`), `kubectl` (`get`, `describe`, `logs`, `events`, `top`, `explain`, `rollout`, `api-resources`), `docker` (`ps`, `images`, `logs`, `inspect`, `compose logs/ps`, `info`, `stats --no-stream`), `git` (`diff`, `show`, `log`, `status`, `branch`, `stash list/show`), `pytest`, `cargo` (`test`, `build`, `check`, `clippy`, `doc`, `bench`, `fmt --check`), `curl`, and `wget` with `tkr` instead of `rtk` or bare commands (`tkr gh ...`, `tkr glab ...`, `tkr kubectl ...`, `tkr docker ...`, `tkr git ...`, `tkr pytest ...`, `tkr cargo ...`, `tkr curl ...`, `tkr wget ...`). Skip `tkr` when you already filter with `--jq`, `--template`, `-o jsonpath`, or pipes (`| jq`, `| grep`), and never chain `rtk` and `tkr` together.\n\
 - **Read Web & API Output via `stdout`:** When fetching a web page or JSON API to read it, run `tkr curl -sL <url>` or `tkr wget -qO- <url>` directly to `stdout` — do **not** redirect `> file.html` (which bypasses `tkr` compaction and forces extra `grep` turns).\n\
 - **TKR Pipe for Scripts:** When a Python/Node script or command prints large raw JSON, HTML, diffs, or logs, pipe it through `| tkr pipe`.\n\
 - **TKR Raw-First Recovery (Mandatory):** Never re-run a command to get uncompacted output. When `tkr` prints `[tkr: compacted ... | raw: /path/to/file.raw]` and a needed detail is missing from the compacted output, **always `grep` or read that `.raw` file first**. Only run a new or follow-up command if the information is confirmed absent from the `.raw` file.\n";
@@ -56,7 +56,7 @@ impl AgentTarget {
 
     pub fn name(&self) -> &'static str {
         match self {
-            AgentTarget::Agy => "agy/gemini",
+            AgentTarget::Agy => "antigravity",
             AgentTarget::Claude => "claude-code",
             AgentTarget::Codex => "codex",
             AgentTarget::OpenCode => "opencode",
@@ -68,7 +68,7 @@ impl AgentTarget {
     /// Relative path under `$HOME` for each agent's global rules file.
     pub fn rel_path(&self) -> &'static str {
         match self {
-            AgentTarget::Agy => ".gemini/GEMINI.md",
+            AgentTarget::Agy => ".gemini/config/plugins/tokrim/rules/AGENTS.md",
             AgentTarget::Claude => ".claude/CLAUDE.md",
             AgentTarget::Codex => ".codex/AGENTS.md",
             AgentTarget::OpenCode => ".config/opencode/AGENTS.md",
@@ -96,7 +96,13 @@ pub const TOKRIM_TAG: &str = "tokrim";
 /// HTML comment tag wrapping optional `Code Mode` rules for safe in-place updates and removal.
 pub const CODEMODE_TAG: &str = "tokrim-codemode";
 
-/// Legacy Antigravity nested `GEMINI.md` path (updated only if it already exists on disk).
+/// Antigravity native plugin directory under `$HOME`.
+const AGY_PLUGIN_REL_DIR: &str = ".gemini/config/plugins/tokrim";
+
+/// Legacy shared `GEMINI.md` path (cleaned up on Antigravity migration, never overwritten).
+const AGY_GEMINI_REL_PATH: &str = ".gemini/GEMINI.md";
+
+/// Legacy Antigravity nested `GEMINI.md` path (cleaned up on migration, never overwritten).
 const AGY_LEGACY_REL_PATH: &str = ".gemini/antigravity/GEMINI.md";
 
 /// Result of applying `tkr` rules or hooks to a config file.
@@ -119,6 +125,7 @@ pub fn run_init(args: &[String]) -> i32 {
     let mut remove_rules = false;
     let mut include_code_mode = false;
     let mut project_only = false;
+    let mut upgrade_existing = false;
     let mut explicit: Vec<AgentTarget> = Vec::new();
     let mut select_all = false;
 
@@ -131,6 +138,7 @@ pub fn run_init(args: &[String]) -> i32 {
             "--remove" => remove_rules = true,
             "--code-mode" => include_code_mode = true,
             "--project" | "--local" => project_only = true,
+            "--upgrade-existing" => upgrade_existing = true,
             "--all" => select_all = true,
             "--agy" | "--antigravity" | "--gemini" => explicit.push(AgentTarget::Agy),
             "--claude" => explicit.push(AgentTarget::Claude),
@@ -168,6 +176,12 @@ pub fn run_init(args: &[String]) -> i32 {
         AgentTarget::all().to_vec()
     } else if !explicit.is_empty() {
         explicit
+    } else if upgrade_existing {
+        AgentTarget::all()
+            .iter()
+            .copied()
+            .filter(|&t| is_target_tokrim_configured(&home, t))
+            .collect()
     } else {
         AgentTarget::all()
             .iter()
@@ -177,6 +191,9 @@ pub fn run_init(args: &[String]) -> i32 {
     };
 
     if targets.is_empty() && !exclude_rtk {
+        if upgrade_existing {
+            return 0;
+        }
         println!(
             "No installed agent config directories found in {}. Run `tkr init --all` or specify e.g. `--agy`, `--claude`, `--codex`.",
             home.display()
@@ -186,32 +203,71 @@ pub fn run_init(args: &[String]) -> i32 {
 
     if remove_rules {
         for &target in &targets {
-            let mut paths = vec![home.join(target.rel_path())];
             if target == AgentTarget::Agy {
-                let legacy = home.join(AGY_LEGACY_REL_PATH);
-                if legacy.exists() {
-                    paths.push(legacy);
+                let plugin_rules = home.join(target.rel_path());
+                if plugin_rules.exists() {
+                    if dry_run {
+                        println!("[dry-run] would remove {}", plugin_rules.display());
+                    } else {
+                        if let Err(e) = fs::remove_file(&plugin_rules) {
+                            eprintln!(
+                                "tkr init: failed to remove {}: {}",
+                                plugin_rules.display(),
+                                e
+                            );
+                            return 1;
+                        }
+                        if let Some(rules_dir) = plugin_rules.parent() {
+                            let _ = fs::remove_dir(rules_dir);
+                        }
+                        println!("[removed] {} ({})", target.name(), plugin_rules.display());
+                    }
                 }
+                for rel in [AGY_GEMINI_REL_PATH, AGY_LEGACY_REL_PATH] {
+                    let legacy = home.join(rel);
+                    if legacy.exists() {
+                        match remove_tagged_rules_from_file(&legacy, dry_run) {
+                            Ok(InitOutcome::Removed(path)) => {
+                                println!("[removed] {} ({})", target.name(), path.display())
+                            }
+                            Ok(InitOutcome::WouldModify(path)) => {
+                                println!(
+                                    "[dry-run] would remove legacy tkr tags from {}",
+                                    path.display()
+                                )
+                            }
+                            Ok(_) => {}
+                            Err(e) => {
+                                eprintln!(
+                                    "tkr init: failed to remove from {}: {}",
+                                    legacy.display(),
+                                    e
+                                );
+                                return 1;
+                            }
+                        }
+                    }
+                }
+                continue;
             }
-            for p in paths {
-                match remove_tagged_rules_from_file(&p, dry_run) {
-                    Ok(InitOutcome::Removed(path)) => {
-                        println!("[removed] {} ({})", target.name(), path.display())
-                    }
-                    Ok(InitOutcome::WouldModify(path)) => {
-                        println!("[dry-run] would remove tkr tags from {}", path.display())
-                    }
-                    Ok(_) => {
-                        println!(
-                            "[ok]      no tagged tkr rules in {} ({})",
-                            target.name(),
-                            p.display()
-                        )
-                    }
-                    Err(e) => {
-                        eprintln!("tkr init: failed to remove from {}: {}", p.display(), e);
-                        return 1;
-                    }
+            let p = home.join(target.rel_path());
+            match remove_tagged_rules_from_file(&p, dry_run) {
+                Ok(InitOutcome::Removed(path)) => {
+                    println!("[removed] {} ({})", target.name(), path.display())
+                }
+                Ok(InitOutcome::WouldModify(path)) => {
+                    println!("[dry-run] would remove tkr tags from {}", path.display())
+                }
+                Ok(_) => {
+                    println!(
+                        "[ok]      no tagged tkr rules in {} ({})",
+                        target.name(),
+                        p.display()
+                    )
+                }
+                Err(e) => {
+                    eprintln!("tkr init: failed to remove from {}: {}", p.display(), e);
+                    return 1;
                 }
             }
         }
@@ -349,7 +405,7 @@ pub fn run_init(args: &[String]) -> i32 {
         true
     } else if !dry_run && !auto_yes && !hook_targets.is_empty() {
         confirm(
-            "Also install PreToolUse hook for automatic gh/curl/wget rewriting? [y/N]: ",
+            "Also install PreToolUse hook for automatic tkr rewriting (Antigravity/Claude)? [y/N]: ",
             false,
         )
     } else {
@@ -433,32 +489,53 @@ fn confirm(prompt: &str, default_yes: bool) -> bool {
     }
 }
 
-/// Idempotently creates, appends, or upgrades tagged `tkr` rules for `target` under `home`.
-/// For Antigravity (`AgentTarget::Agy`), also syncs `.gemini/antigravity/GEMINI.md` if it already exists.
-pub fn apply_to_target(home: &Path, target: AgentTarget, dry_run: bool) -> io::Result<InitOutcome> {
-    let path = home.join(target.rel_path());
-    let primary = apply_to_file(&path, target == AgentTarget::Cursor, dry_run)?;
+/// Returns true only when `target` already contains a `tokrim`-owned file or HTML-tagged block.
+/// Used by `tkr init --upgrade-existing` so post-update sync never opts users into new agents.
+pub fn is_target_tokrim_configured(home: &Path, target: AgentTarget) -> bool {
     if target == AgentTarget::Agy {
-        let legacy = home.join(AGY_LEGACY_REL_PATH);
-        if legacy.exists() {
-            let legacy_res = apply_to_file(&legacy, false, dry_run)?;
-            if !matches!(primary, InitOutcome::AlreadyPresent(_)) {
-                return Ok(primary);
-            }
-            return Ok(legacy_res);
+        if home.join(target.rel_path()).exists()
+            || home.join(AGY_PLUGIN_REL_DIR).join("hooks.json").exists()
+        {
+            return true;
         }
+        return [AGY_GEMINI_REL_PATH, AGY_LEGACY_REL_PATH]
+            .iter()
+            .any(|rel| {
+                fs::read_to_string(home.join(rel))
+                    .map(|c| find_tagged_block(&c, TOKRIM_TAG).is_some())
+                    .unwrap_or(false)
+            });
     }
-    Ok(primary)
+    fs::read_to_string(home.join(target.rel_path()))
+        .map(|c| find_tagged_block(&c, TOKRIM_TAG).is_some())
+        .unwrap_or(false)
 }
 
-/// Idempotently creates, appends, or upgrades tagged `Code Mode` rules for `target` under `home`.
+/// Idempotently creates, appends, or upgrades `tkr` rules for `target` under `home`.
+///
+/// For Antigravity (`AgentTarget::Agy`), writes plain Markdown to the native plugin location
+/// `~/.gemini/config/plugins/tokrim/rules/AGENTS.md` (alongside `plugin.json`) and cleans up
+/// any legacy HTML-tagged `tokrim` blocks from `~/.gemini/GEMINI.md` and
+/// `~/.gemini/antigravity/GEMINI.md`.
+pub fn apply_to_target(home: &Path, target: AgentTarget, dry_run: bool) -> io::Result<InitOutcome> {
+    if target == AgentTarget::Agy {
+        return apply_agy_plugin_rules(home, false, dry_run);
+    }
+    let path = home.join(target.rel_path());
+    apply_to_file(&path, target == AgentTarget::Cursor, dry_run)
+}
+
+/// Idempotently creates, appends, or upgrades `Code Mode` rules for `target` under `home`.
 pub fn apply_code_mode_to_target(
     home: &Path,
     target: AgentTarget,
     dry_run: bool,
 ) -> io::Result<InitOutcome> {
+    if target == AgentTarget::Agy {
+        return apply_agy_plugin_rules(home, true, dry_run);
+    }
     let path = home.join(target.rel_path());
-    let primary = apply_tagged_section_to_file(
+    apply_tagged_section_to_file(
         &path,
         CODEMODE_TAG,
         CODE_MODE_HEADER,
@@ -466,22 +543,79 @@ pub fn apply_code_mode_to_target(
         "Code Mode",
         target == AgentTarget::Cursor,
         dry_run,
-    )?;
-    if target == AgentTarget::Agy {
-        let legacy = home.join(AGY_LEGACY_REL_PATH);
+    )
+}
+
+/// Writes Antigravity's native plugin `rules/AGENTS.md` (plain Markdown, no HTML tags needed)
+/// and ensures `plugin.json` exists with the current version and tool description.
+/// Cleans up legacy tagged `tokrim` blocks from `~/.gemini/GEMINI.md` and
+/// `~/.gemini/antigravity/GEMINI.md` when not in `dry_run`.
+fn apply_agy_plugin_rules(
+    home: &Path,
+    add_code_mode: bool,
+    dry_run: bool,
+) -> io::Result<InitOutcome> {
+    let plugin_dir = home.join(AGY_PLUGIN_REL_DIR);
+    let rules_path = plugin_dir.join("rules").join("AGENTS.md");
+    let existing = fs::read_to_string(&rules_path).unwrap_or_default();
+
+    let keep_code_mode = add_code_mode || existing.contains(CODE_MODE_HEADER.trim());
+    let mut desired = format!("{HEADER}{RULE_BLOCK}");
+    if keep_code_mode {
+        desired.push_str(CODE_MODE_HEADER);
+        desired.push_str(CODE_MODE_BLOCK);
+    }
+
+    let legacy_has_tags = [AGY_GEMINI_REL_PATH, AGY_LEGACY_REL_PATH]
+        .iter()
+        .any(|rel| {
+            let p = home.join(rel);
+            fs::read_to_string(&p)
+                .map(|c| {
+                    find_tagged_block(&c, TOKRIM_TAG).is_some()
+                        || (add_code_mode && find_tagged_block(&c, CODEMODE_TAG).is_some())
+                })
+                .unwrap_or(false)
+        });
+
+    let rules_up_to_date = rules_path.exists() && existing == desired;
+    let manifest_up_to_date = fs::read_to_string(plugin_dir.join("plugin.json"))
+        .map(|c| {
+            c.contains(&format!("\"version\": \"{}\"", env!("CARGO_PKG_VERSION")))
+                && c.contains("cargo")
+        })
+        .unwrap_or(false);
+
+    if rules_up_to_date && manifest_up_to_date && !legacy_has_tags {
+        return Ok(InitOutcome::AlreadyPresent(rules_path));
+    }
+    if dry_run {
+        return Ok(InitOutcome::WouldModify(rules_path));
+    }
+
+    let outcome = if !rules_path.exists() {
+        InitOutcome::Created(rules_path.clone())
+    } else if rules_up_to_date {
+        InitOutcome::AlreadyPresent(rules_path.clone())
+    } else {
+        InitOutcome::Updated(rules_path.clone())
+    };
+
+    hooks::write_agy_plugin_manifest(&plugin_dir)?;
+    if let Some(parent) = rules_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(&rules_path, desired)?;
+
+    // Migrate away from legacy HTML-tagged blocks in shared GEMINI.md files.
+    for rel in [AGY_GEMINI_REL_PATH, AGY_LEGACY_REL_PATH] {
+        let legacy = home.join(rel);
         if legacy.exists() {
-            let _ = apply_tagged_section_to_file(
-                &legacy,
-                CODEMODE_TAG,
-                CODE_MODE_HEADER,
-                CODE_MODE_BLOCK,
-                "Code Mode",
-                false,
-                dry_run,
-            )?;
+            let _ = remove_tagged_rules_from_file(&legacy, false);
         }
     }
-    Ok(primary)
+
+    Ok(outcome)
 }
 
 /// Idempotently creates, appends, or upgrades tagged `tkr` rules in any Markdown file (e.g. `./AGENTS.md`).
@@ -629,7 +763,7 @@ pub fn apply_tagged_section_to_file(
     if is_cursor_mdc {
         // Cursor `.mdc` rules use YAML frontmatter so they apply globally.
         file.write_all(
-            b"---\ndescription: Use tkr to compact gh, glab, kubectl, docker, git, pytest, and curl output\nalwaysApply: true\n---\n\n",
+            b"---\ndescription: Use tkr to compact gh, glab, kubectl, docker, git, pytest, cargo, and curl output\nalwaysApply: true\n---\n\n",
         )?;
     }
     file.write_all(wrapped.as_bytes())?;
@@ -749,7 +883,7 @@ pub fn run_doctor() -> i32 {
     println!("tkr {} doctor\n", env!("CARGO_PKG_VERSION"));
     println!("Upstream binaries in PATH:");
     for tool in [
-        "gh", "glab", "kubectl", "docker", "git", "pytest", "curl", "wget",
+        "gh", "glab", "kubectl", "docker", "git", "pytest", "cargo", "curl", "wget",
     ] {
         match runner::find_upstream_binary(tool) {
             Some(p) => println!("  [ok]    {:<7} -> {}", tool, p.display()),
@@ -793,7 +927,32 @@ pub fn run_doctor() -> i32 {
         for &target in AgentTarget::all() {
             let detected = home.join(target.detect_dir()).exists();
             let rules_path = home.join(target.rel_path());
-            let rule_status = if rules_path.exists() {
+            let rule_status = if target == AgentTarget::Agy {
+                if rules_path.exists() {
+                    let content = fs::read_to_string(&rules_path).unwrap_or_default();
+                    let has_legacy = [AGY_GEMINI_REL_PATH, AGY_LEGACY_REL_PATH]
+                        .iter()
+                        .any(|rel| {
+                            fs::read_to_string(home.join(rel))
+                                .map(|c| find_tagged_block(&c, TOKRIM_TAG).is_some())
+                                .unwrap_or(false)
+                        });
+                    if content.contains("tkr cargo") && content.contains("tkr gh") {
+                        if has_legacy {
+                            "configured (plugin; legacy GEMINI.md tags found, run `tkr init`)"
+                                .to_string()
+                        } else {
+                            "configured (plugin rules/AGENTS.md)".to_string()
+                        }
+                    } else {
+                        "outdated (run `tkr init`)".to_string()
+                    }
+                } else if detected {
+                    "detected (run `tkr init` to install plugin rules)".to_string()
+                } else {
+                    "not installed".to_string()
+                }
+            } else if rules_path.exists() {
                 let content = fs::read_to_string(&rules_path).unwrap_or_default();
                 if let Some((_, _, ver)) = find_tagged_block(&content, TOKRIM_TAG) {
                     let cur = env!("CARGO_PKG_VERSION");
@@ -880,7 +1039,7 @@ fn print_help() {
          Without flags, updates only agents whose config directory already exists.\n\n\
          Options:\n  \
            --all        Configure all supported agents\n  \
-           --agy        Antigravity / Gemini CLI (~/.gemini/GEMINI.md)\n  \
+           --agy        Antigravity (~/.gemini/config/plugins/tokrim/rules/AGENTS.md)\n  \
            --claude     Claude Code (~/.claude/CLAUDE.md)\n  \
            --codex      OpenAI Codex CLI (~/.codex/AGENTS.md)\n  \
            --opencode   OpenCode (~/.config/opencode/AGENTS.md)\n  \

@@ -174,26 +174,36 @@ fn init_configures_all_agents_idempotently_and_supports_dry_run() {
     let tmp = std::env::temp_dir().join(format!("tokrim-test-init-{}", fastrand::u64(..)));
     fs::create_dir_all(&tmp).unwrap();
 
-    // Pre-populate an existing GEMINI.md (simulating existing RTK rules)
+    // Pre-populate an existing GEMINI.md (simulating unrelated user rules)
     let gemini_dir = tmp.join(".gemini");
     fs::create_dir_all(&gemini_dir).unwrap();
     let gemini_md = gemini_dir.join("GEMINI.md");
     fs::write(&gemini_md, "## Existing Rules\n- Use rtk git\n").unwrap();
+    let agy_rules = tmp.join(AgentTarget::Agy.rel_path());
 
-    // Dry-run does not modify anything
+    // Dry-run does not create plugin rules or modify GEMINI.md
     let dry = apply_to_target(&tmp, AgentTarget::Agy, true).unwrap();
-    assert_eq!(dry, InitOutcome::WouldModify(gemini_md.clone()));
+    assert_eq!(dry, InitOutcome::WouldModify(agy_rules.clone()));
+    assert!(!agy_rules.exists());
     assert!(!fs::read_to_string(&gemini_md).unwrap().contains("tkr gh"));
 
-    // First apply appends to existing GEMINI.md; second apply is a no-op
+    // First apply writes native plugin rules/AGENTS.md + plugin.json without touching GEMINI.md
     let first = apply_to_target(&tmp, AgentTarget::Agy, false).unwrap();
-    assert_eq!(first, InitOutcome::Appended(gemini_md.clone()));
-    let content = fs::read_to_string(&gemini_md).unwrap();
-    assert!(content.contains("Use rtk git"));
-    assert!(content.contains("tkr gh"));
+    assert_eq!(first, InitOutcome::Created(agy_rules.clone()));
+    assert_eq!(
+        fs::read_to_string(&gemini_md).unwrap(),
+        "## Existing Rules\n- Use rtk git\n"
+    );
+    let agy_content = fs::read_to_string(&agy_rules).unwrap();
+    assert!(agy_content.contains("tkr gh"));
+    assert!(agy_content.contains("tkr cargo"));
+    assert!(!agy_content.contains("<!-- tokrim:start"));
+    let manifest =
+        fs::read_to_string(tmp.join(".gemini/config/plugins/tokrim/plugin.json")).unwrap();
+    assert!(manifest.contains("cargo"));
 
     let second = apply_to_target(&tmp, AgentTarget::Agy, false).unwrap();
-    assert_eq!(second, InitOutcome::AlreadyPresent(gemini_md));
+    assert_eq!(second, InitOutcome::AlreadyPresent(agy_rules));
 
     // Cursor gets YAML frontmatter; Claude/Codex/OpenCode/Windsurf get created cleanly
     for target in [
@@ -520,12 +530,17 @@ User note stays intact.\n";
         InitOutcome::AlreadyPresent(_)
     ));
 
-    // 4. Separate Code Mode tag installs and removes independently.
+    // 4. Separate Code Mode tag installs and removes independently on shared files (Claude).
+    let claude_md = tmp.join(AgentTarget::Claude.rel_path());
     assert!(matches!(
-        apply_code_mode_to_target(&tmp, AgentTarget::Agy, false).unwrap(),
+        apply_to_target(&tmp, AgentTarget::Claude, false).unwrap(),
+        InitOutcome::Created(_)
+    ));
+    assert!(matches!(
+        apply_code_mode_to_target(&tmp, AgentTarget::Claude, false).unwrap(),
         InitOutcome::Created(_) | InitOutcome::Appended(_)
     ));
-    let with_cm = fs::read_to_string(&gemini_md).unwrap();
+    let with_cm = fs::read_to_string(&claude_md).unwrap();
     assert!(find_tagged_block(&with_cm, CODEMODE_TAG).is_some());
     assert!(find_tagged_block(&with_cm, TOKRIM_TAG).is_some());
 
@@ -534,24 +549,38 @@ User note stays intact.\n";
     assert!(find_tagged_block(&removed_cm, TOKRIM_TAG).is_some());
 
     let removed_all = remove_tagged_block(&removed_cm, TOKRIM_TAG).unwrap();
-    assert!(removed_all.contains("# My Personal Rules"));
-    assert!(removed_all.contains("User note stays intact."));
     assert!(!removed_all.contains("tokrim:start"));
 
-    // 5. Legacy antigravity/GEMINI.md is NOT created if absent, and IS synced if present.
+    // 5. Antigravity migrates legacy tagged blocks out of both GEMINI.md files into plugin rules/AGENTS.md.
     let legacy = tmp.join(".gemini").join("antigravity").join("GEMINI.md");
-    assert!(!legacy.exists());
-    let _ = apply_to_target(&tmp, AgentTarget::Agy, false).unwrap();
-    assert!(!legacy.exists());
-
     fs::create_dir_all(legacy.parent().unwrap()).unwrap();
-    fs::write(&legacy, "# Legacy\n").unwrap();
+    fs::write(
+        &legacy,
+        "# Legacy\n\n<!-- tokrim:start version=0.1.0 -->\n- old rule\n<!-- tokrim:end -->\n",
+    )
+    .unwrap();
     assert!(matches!(
         apply_to_target(&tmp, AgentTarget::Agy, false).unwrap(),
-        InitOutcome::Appended(_)
+        InitOutcome::Created(_) | InitOutcome::Updated(_)
     ));
-    let legacy_content = fs::read_to_string(&legacy).unwrap();
-    assert!(find_tagged_block(&legacy_content, TOKRIM_TAG).is_some());
+    let gemini_after = fs::read_to_string(&gemini_md).unwrap();
+    assert!(gemini_after.contains("# My Personal Rules"));
+    assert!(gemini_after.contains("User note stays intact."));
+    assert!(find_tagged_block(&gemini_after, TOKRIM_TAG).is_none());
+    let legacy_after = fs::read_to_string(&legacy).unwrap();
+    assert!(legacy_after.contains("# Legacy"));
+    assert!(find_tagged_block(&legacy_after, TOKRIM_TAG).is_none());
+    let plugin_rules = fs::read_to_string(tmp.join(AgentTarget::Agy.rel_path())).unwrap();
+    assert!(plugin_rules.contains("tkr gh"));
+    assert!(plugin_rules.contains("tkr cargo"));
+
+    // Code Mode for Antigravity appends cleanly inside plugin rules/AGENTS.md.
+    assert!(matches!(
+        apply_code_mode_to_target(&tmp, AgentTarget::Agy, false).unwrap(),
+        InitOutcome::Updated(_)
+    ));
+    let plugin_with_cm = fs::read_to_string(tmp.join(AgentTarget::Agy.rel_path())).unwrap();
+    assert!(plugin_with_cm.contains("Code Mode"));
 
     // 6. Legacy untagged file containing "tkr gh" is never blindly overwritten.
     let untagged = tmp.join("UNTAGGED.md");

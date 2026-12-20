@@ -529,3 +529,89 @@ ERROR tests/test_fail.py::test_err - RuntimeError: db connection refused\n\
     assert!(out.contains("FAILED tests/test_fail.py::test_add"));
     assert!(out.contains("1 failed, 1 passed, 1 error in 0.07s"));
 }
+
+#[test]
+fn cargo_transformer_strips_progress_and_dedups_warnings_keeping_errors() {
+    use tokrim::transformer::cargo::CargoTransformer;
+
+    let raw = "\
+   Compiling libc v0.2.155\n\
+   Compiling memchr v2.7.4\n\
+   Checking tokrim v1.0.1 (/home/dev/projects/dens)\n\
+warning: unused variable: `x`\n\
+  --> src/lib.rs:10:9\n\
+   |\n\
+10 |     let x = 1;\n\
+   |         ^ help: if this is intentional, prefix it with an underscore: `_x`\n\
+\n\
+warning: unused variable: `x`\n\
+  --> src/lib.rs:10:9\n\
+   |\n\
+10 |     let x = 1;\n\
+   |         ^ help: if this is intentional, prefix it with an underscore: `_x`\n\
+\n\
+error[E0308]: mismatched types\n\
+  --> src/lib.rs:20:5\n\
+   |\n\
+20 |     \"hello\"\n\
+   |     ^^^^^^^ expected `usize`, found `&str`\n\
+\n\
+warning: `tokrim` (lib) generated 2 warnings\n\
+error: could not compile `tokrim` (lib) due to 1 previous error; 2 warnings emitted\n";
+
+    let ctx = TransformContext {
+        tool: "cargo",
+        args: &s(&["check"]),
+    };
+    let res = CargoTransformer.transform(raw.as_bytes(), &ctx);
+    let out = String::from_utf8(res.output).unwrap();
+    assert!(res.compacted);
+    assert!(!out.contains("Compiling libc"));
+    assert!(!out.contains("Checking tokrim"));
+    assert!(out.contains("warning: unused variable: `x` (x2)"));
+    assert!(out.contains("error[E0308]: mismatched types"));
+    assert!(out.contains("expected `usize`, found `&str`"));
+    assert!(out.contains("could not compile `tokrim`"));
+}
+
+#[test]
+fn cargo_transformer_collapses_passing_tests_and_preserves_failures() {
+    use tokrim::transformer::cargo::CargoTransformer;
+
+    let raw = "\
+running 0 tests\n\
+\n\
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\
+\n\
+running 3 tests\n\
+test alpha ... ok\n\
+test beta ... ignored\n\
+test gamma ... FAILED\n\
+\n\
+failures:\n\
+\n\
+---- gamma stdout ----\n\
+thread 'gamma' panicked at src/lib.rs:42:9:\n\
+assertion `left == right` failed\n\
+  left: 1\n\
+ right: 2\n\
+\n\
+failures:\n\
+    gamma\n\
+\n\
+test result: FAILED. 1 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s\n";
+
+    let ctx = TransformContext {
+        tool: "cargo",
+        args: &s(&["test"]),
+    };
+    let res = CargoTransformer.transform(raw.as_bytes(), &ctx);
+    let out = String::from_utf8(res.output).unwrap();
+    assert!(res.compacted);
+    assert!(!out.contains("running 0 tests"));
+    assert!(!out.contains("test alpha ... ok"));
+    assert!(!out.contains("test beta ... ignored"));
+    assert!(out.contains("test gamma ... FAILED"));
+    assert!(out.contains("assertion `left == right` failed"));
+    assert!(out.contains("test result: FAILED. 1 passed; 1 failed; 1 ignored"));
+}

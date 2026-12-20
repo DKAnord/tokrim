@@ -178,7 +178,7 @@ fn cli_supports_version_help_and_completions() {
     let help_out = String::from_utf8_lossy(&help.stdout);
     assert!(
         help_out.contains("Usage:")
-            && help_out.contains("tkr <gh|glab|kubectl|docker|git|pytest|curl|wget>")
+            && help_out.contains("tkr <gh|glab|kubectl|docker|git|pytest|cargo|curl|wget>")
     );
 
     let comp = Command::new(tkr_bin)
@@ -215,7 +215,10 @@ fn hook_rewrites_allowlisted_and_rtk_gh_curl_without_breaking_other_tools() {
         rewrite_command("rtk git status"),
         Some("tkr git status".to_string())
     );
-    assert_eq!(rewrite_command("cargo test"), None);
+    assert_eq!(
+        rewrite_command("cargo test").as_deref(),
+        Some("tkr cargo test")
+    );
     assert_eq!(rewrite_command("gh auth status"), None);
     assert_eq!(rewrite_command("gh api repos/a/b --jq .name"), None);
     assert_eq!(
@@ -861,4 +864,68 @@ fn pytest_allowlist_and_bypass_flags() {
     );
     assert_eq!(rewrite_command("pytest -s tests/"), None);
     assert_eq!(rewrite_command("pytest --collect-only"), None);
+}
+
+#[test]
+fn cargo_allowlist_bypass_and_hook_rewriting() {
+    use tokrim::hook::rewrite_command;
+
+    // Allowlisted read-only/safe subcommands & aliases
+    for args in [
+        vec!["test"],
+        vec!["t", "--locked"],
+        vec!["build", "--release"],
+        vec!["b"],
+        vec!["check", "--all-targets"],
+        vec!["c"],
+        vec!["clippy", "--", "-D", "warnings"],
+        vec!["doc", "--no-deps"],
+        vec!["bench"],
+        vec!["fmt", "--all", "--", "--check"],
+        vec!["fmt", "--check"],
+        vec!["+nightly", "check"],
+    ] {
+        assert!(
+            !should_bypass(TargetTool::Cargo, &s(&args)),
+            "expected allowlisted: {:?}",
+            args
+        );
+    }
+
+    // Mutating, interactive, machine-readable, and help/version invocations bypass
+    for args in [
+        vec!["run"],
+        vec!["publish"],
+        vec!["install", "foo"],
+        vec!["add", "serde"],
+        vec!["fmt"],
+        vec!["clean"],
+        vec!["test", "--", "--nocapture"],
+        vec!["test", "--", "--list"],
+        vec!["build", "--message-format=json"],
+        vec!["check", "-q"],
+        vec!["--version"],
+        vec!["--help"],
+    ] {
+        assert!(
+            should_bypass(TargetTool::Cargo, &s(&args)),
+            "expected bypass: {:?}",
+            args
+        );
+    }
+
+    assert_eq!(
+        select_pipeline(TargetTool::Cargo, &s(&["test"]), b"running 2 tests"),
+        Pipeline::Cargo
+    );
+    assert_eq!(
+        rewrite_command("cargo test --locked").as_deref(),
+        Some("tkr cargo test --locked")
+    );
+    assert_eq!(
+        rewrite_command("cargo clippy --all-targets -- -D warnings").as_deref(),
+        Some("tkr cargo clippy --all-targets -- -D warnings")
+    );
+    assert_eq!(rewrite_command("cargo fmt"), None);
+    assert_eq!(rewrite_command("cargo run --bin app"), None);
 }

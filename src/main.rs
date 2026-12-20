@@ -18,6 +18,7 @@ use tokrim::router::{self, Pipeline, TargetTool};
 use tokrim::runner;
 use tokrim::spill::{self, SpillConfig};
 use tokrim::stats;
+use tokrim::transformer::cargo::CargoTransformer;
 use tokrim::transformer::describe::DescribeTransformer;
 use tokrim::transformer::diff::DiffTransformer;
 use tokrim::transformer::git::GitTransformer;
@@ -65,7 +66,7 @@ fn main() {
 
     let Some((tool, args)) = router::parse_invocation(&argv) else {
         eprintln!(
-            "Usage: tkr <gh|glab|kubectl|docker|git|pytest|curl|wget|pipe|init|doctor|stats|update|completions> [args...]"
+            "Usage: tkr <gh|glab|kubectl|docker|git|pytest|cargo|curl|wget|pipe|init|doctor|stats|update|completions> [args...]"
         );
         exit(2);
     };
@@ -154,6 +155,38 @@ fn run_proxy(tool: TargetTool, args: &[String]) -> i32 {
         };
     }
 
+    if tool == TargetTool::Cargo {
+        let exec = match runner::execute_and_capture_both(&upstream, args) {
+            Ok(out) => out,
+            Err(e) => {
+                eprintln!("tkr: failed to execute '{}': {}", upstream.display(), e);
+                return 1;
+            }
+        };
+
+        if !exec.stdout_streamed {
+            let out_bytes = apply_pipeline(Pipeline::Cargo, "cargo", args, exec.stdout);
+            if let Err(e) = io::stdout().write_all(&out_bytes)
+                && e.kind() != io::ErrorKind::BrokenPipe
+            {
+                eprintln!("tkr: failed to write stdout: {}", e);
+                return 1;
+            }
+        }
+        if !exec.stderr_streamed {
+            let err_bytes = apply_pipeline(Pipeline::Cargo, "cargo", args, exec.stderr);
+            if let Err(e) = io::stderr().write_all(&err_bytes)
+                && e.kind() != io::ErrorKind::BrokenPipe
+            {
+                eprintln!("tkr: failed to write stderr: {}", e);
+                return 1;
+            }
+        }
+
+        update::check_and_notify(true);
+        return exit_code_from_status(exec.status);
+    }
+
     let exec = match runner::execute_and_capture(&upstream, args) {
         Ok(out) => out,
         Err(e) => {
@@ -198,6 +231,7 @@ fn apply_pipeline(pipeline: Pipeline, tool: &str, args: &[String], raw: Vec<u8>)
         Pipeline::Diff => DiffTransformer.transform(&raw, &ctx),
         Pipeline::Git => GitTransformer.transform(&raw, &ctx),
         Pipeline::Pytest => PytestTransformer.transform(&raw, &ctx),
+        Pipeline::Cargo => CargoTransformer.transform(&raw, &ctx),
         Pipeline::List => ListTransformer.transform(&raw, &ctx),
         Pipeline::Json(profile) => JsonTransformer { profile }.transform(&raw, &ctx),
         Pipeline::Html => HtmlTransformer.transform(&raw, &ctx),
@@ -247,14 +281,17 @@ fn exit_code_from_status(status: ExitStatus) -> i32 {
 /// Updates `tkr` using the active package manager (`brew`, `cargo`) or official installer.
 fn run_update(args: &[String]) -> i32 {
     let mut dry_run = false;
+    let mut no_init = false;
     for arg in args {
         match arg.as_str() {
             "--dry-run" | "--check" => dry_run = true,
+            "--no-init" => no_init = true,
             "--help" | "-h" => {
                 println!(
-                    "Usage: tkr update [--dry-run]\n\n\
-                     Detects how tkr was installed (Homebrew, Cargo, or installer script)\n\
-                     and runs the matching upgrade command."
+                    "Usage: tkr update [--dry-run] [--no-init]\n\n\
+                     Detects how tkr was installed (Homebrew, Cargo, or installer script),\n\
+                     runs the matching upgrade command, and refreshes already-configured\n\
+                     tokrim agent rules using the newly installed binary."
                 );
                 return 0;
             }
@@ -310,6 +347,9 @@ fn run_update(args: &[String]) -> i32 {
             prog,
             cmd_args.join(" ")
         );
+        if !no_init {
+            println!("[dry-run] then run: <new tkr> init --upgrade-existing --yes");
+        }
         return 0;
     }
 
@@ -319,21 +359,37 @@ fn run_update(args: &[String]) -> i32 {
         prog,
         cmd_args.join(" ")
     );
-    match std::process::Command::new(prog).args(&cmd_args).status() {
+    let code = match std::process::Command::new(prog).args(&cmd_args).status() {
         Ok(status) => exit_code_from_status(status),
         Err(e) => {
             eprintln!("tkr update: failed to run '{}': {}", prog, e);
             1
         }
+    };
+
+    // Invoke the newly installed binary so upgraded rules match the new version.
+    if code == 0 && !no_init {
+        let new_tkr = runner::find_upstream_binary("tkr").unwrap_or(exe);
+        if let Err(e) = std::process::Command::new(&new_tkr)
+            .args(["init", "--upgrade-existing", "--yes"])
+            .status()
+        {
+            eprintln!(
+                "tkr update: binary upgraded, but failed to refresh rules via '{}': {}",
+                new_tkr.display(),
+                e
+            );
+        }
     }
+    code
 }
 
 /// Prints top-level `tkr --help` usage text.
 fn print_help() {
     println!(
-        "tkr {} — trim noisy gh, glab, kubectl, docker, git, pytest, curl, and wget output for AI coding agents\n\n\
+        "tkr {} — trim noisy gh, glab, kubectl, docker, git, pytest, cargo, curl, and wget output for AI coding agents\n\n\
          Usage:\n  \
-           tkr <gh|glab|kubectl|docker|git|pytest|curl|wget> [args...]\n  \
+           tkr <gh|glab|kubectl|docker|git|pytest|cargo|curl|wget> [args...]\n  \
            tkr <COMMAND>\n\n\
          Commands:\n  \
            gh           Wrap GitHub CLI (pr/issue/run/workflow/api/diff/list/checks)\n  \
@@ -342,6 +398,7 @@ fn print_help() {
            docker       Wrap Docker CLI (ps/images/logs/inspect/compose/info/stats)\n  \
            git          Wrap Git CLI (diff/show/log/status/branch/stash)\n  \
            pytest       Wrap pytest (collapse passes/warnings, keep all failures/errors)\n  \
+           cargo        Wrap cargo (test/build/check/clippy/doc/bench/fmt --check)\n  \
            curl         Wrap curl HTTP requests (HTML/JSON)\n  \
            wget         Wrap wget stdout requests (-O- / -qO-)\n  \
            pipe         Auto-compact stdin from scripts (JSON/HTML/Diff/Logs/MD)\n  \
